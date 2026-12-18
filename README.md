@@ -1,15 +1,61 @@
-# yt-dlp Mobile 0.5.3
+# yt-dlp Mobile 1.0.92
 
 An Android Studio project that runs yt-dlp directly on an Android phone. It uses
 the `youtubedl-android` wrapper, bundled Python, and bundled FFmpeg; no desktop,
 Termux, or server is required.
+## Changes since 1.0.87
+
+The current source update is **1.0.92**. It includes the 1.0.88–1.0.90 compatibility work, the later diagnostics/clean-session changes grouped under **1.0.91**, and the 1.0.92 server-discovery additions. Check [GitHub Releases](https://github.com/Lfranca111/yt-dlp-Mobile/releases) for published APK availability.
+
+- **Current website servers:** eligible h123-family pages can be recognized from compatible configuration and detail controls without requiring one particular provider hostname. Server destinations can use new domains, embed prefixes and numbers beyond six. Same-origin scripts and module-preload references are inspected without depending on a fixed filename.
+- **Static and rendered recovery:** existing specialized/native methods are retained. Missing compatible server mappings can use the website's selected control and player frame, and unfamiliar eligible providers can use bounded background-browser preparation. Explicit server/audio choices are not silently replaced; the intended movie/episode still has to match.
+- **Newer AniWaves layouts:** additional episode/audio/server-control discovery supplements the earlier methods. A listed server is not a guarantee of successful playback or download.
+- **Subtitle presets:** choose a language, an Original variant such as `en-orig`, or all available languages while retaining the editable subtitle expression.
+- **Optional clean sessions:** Main's checkbox below the two Browser Assist buttons applies to assisted downloading and recording. Monitoring rules can separately exclude saved cookies and website data. The normal saved session is preserved.
+- **Clearer diagnostics:** Google cookie-error detection, HTTP/WebView errors, server mapping and preparation evidence, and local FFmpeg/finalization reporting help separate recognition, access, transfer and saving failures.
+- **Media validation:** header-only MP4 output is not treated as a completed video. Retained material can still be available for local recovery, subject to validation.
+
+These additions reduce dependence on specific current layouts and links; they do not guarantee support for every future website change, nested player, sign-in flow or protected stream. See [website support and caveats](docs/USER_GUIDE.md#website-support-and-dedicated-handlers).
+
+## Earlier additions through 1.0.87
+
+These features were introduced in **1.0.75–1.0.87** after the 1.0.74 baseline and remain part of the app. See the [changelog](CHANGELOG.md) for release history. New users can start with the [User Guide contents](docs/USER_GUIDE.md#contents); there is no need to read each historical update first.
+
+- **Save post as text** on Main opens a browser for exporting a readable post as **Plain text (.txt)** or **HTML copy (.html)**. Exports include the title and body. HTML keeps supported basic formatting and links for offline reading.
+- Save post supports identifiable Reddit posts, X posts, compatible article/post pages and scoped Facebook detail posts. Supported Facebook Reel detail pages can supply an authored caption for review. The exported file contains text rather than the post's images or video.
+- **Review selected text** lets you check or edit a draft, paste copied text, go **Back to page**, or **Retry auto**. Expand **More / See more** yourself before saving a truncated post. Selection happens on the page with the review dialog dismissed.
+- Saved TXT/HTML exports appear alongside completed media in **Queue & history**, ordered by saved time, with **Open saved file**. Existing saved-post history is migrated where a save date can be recovered.
+- Browser Assist, monitoring browsers, custom-source setup and background monitoring rendering block requests to open extra windows or tabs. Links that navigate the current browser still work.
+- Collections prefer a verified larger image for the same page when available, retain page identity/order and fall back to the earlier URL when needed. Tailspace duplicate-preview handling was improved.
+- Comic monitoring keeps routine no-new-page checks quiet. New-page/download activity still alerts, and check results and errors remain in history/logs.
+- **Add images to existing PDF** lets you choose a PDF, select and reorder additional image pages, and save an updated copy.
+- AstalaVR has a verified MP4 range-download fallback for eligible 403 failures and additional mobile request diagnostics. **Stop & save** has shutdown-race, finalization and export-stability improvements.
+
+Install a published APK over the existing app using the same signing identity. Developers should merge the applicable source patches into the complete project.
+
+Download video/audio, record supported live streams, save image/comic collections, and create or append image pages to PDFs. Monitoring can check supported upload/live sources and comic updates, with notifications or automatic media tasks according to the saved rule.
+
+Media processing runs on the device. The app uses yt-dlp for regular downloads, an embedded browser for assisted capture, and FFmpeg for media processing.
+
+[Get started](#download-and-install) · [User Guide](docs/USER_GUIDE.md) · [Website and monitoring support](docs/USER_GUIDE.md#website-support-and-dedicated-handlers) · [Build Guide](docs/BUILDING.md) · [Changelog](CHANGELOG.md)
+
+## Download and install
+
+1. Open [GitHub Releases](https://github.com/Lfranca111/yt-dlp-Mobile/releases).
+2. Download the **.apk** from the releases page.
+3. Open the APK on your Android device. If Android asks, allow installation from the browser or file manager you used.
+4. Open **yt-dlp Mobile** and allow the permissions needed for the operation you choose.
+
+**Requirements:** Android 10 or newer, an internet connection for downloads, and enough free space for downloaded media and temporary processing files.
+
+The APK is the installable app. GitHub's **Source code (zip)** and **Source code (tar.gz)** downloads are for developers, not APK installers. Updates must use the same application ID and signing key as the installed app. Install over the existing app to retain settings, rules, queue history, and retained recovery files; do not clear app storage. A changed-files source ZIP is a patch for a complete project, not an installable app.
 
 ## Features
 
 - Paste/share a supported video or playlist URL
 - Best-quality, MP4-compatible, MP3, M4A, and original-format presets
 - Playlist toggle
-- Manual/automatic subtitle options and language selection
+- Manual/automatic subtitle options, editable language expressions and normal/Original language presets
 - Additional yt-dlp arguments with quoted-value support
 - Live progress, ETA, logs, cancellation, and a foreground notification
 - Final files exported to `Downloads/yt-dlp Mobile`
@@ -24,6 +70,13 @@ Termux, or server is required.
 - Automatic nightly engine check once per fresh app process while idle
 - App and yt-dlp version display
 - Import/remove a protected Netscape-format `cookies.txt`
+- Optional isolated clean Browser Assist for Main downloads and recording
+- Per-rule monitoring choice to exclude saved cookies and website data
+- Upload/live monitoring with shared media task preparation and queue controls
+- Supported comic/image collections with larger same-page image selection
+- Comic update monitoring with quiet no-new-page checks
+- Ordered image-to-PDF conversion and appending new images to an existing PDF copy
+- TXT/HTML post export and shared Queue & history entries
 - Clear validation for missing or Android-incompatible custom arguments
 - Background stream recording from continuous HLS/DASH playlists or a YouTube live page
 - Stop-and-save or cancel-and-discard recording controls
@@ -32,7 +85,7 @@ Termux, or server is required.
 - Offline instructions and troubleshooting, plus copyable diagnostic logs
 - System-bar inset handling on the main, browser, and instructions screens
 - Continue-or-discard warning if a recording starts without an audio track
-- Treat an empty recording error as success while streaming capture chunks
+- Validate captured/retained media before reporting a saved result; an empty error message alone does not establish success
 
 ## Browser-assisted mode
 
@@ -52,6 +105,16 @@ For short-lived signed streams, the newest valid candidate is selected and its
 safe request headers are passed through to yt-dlp.
 SABR/UMP control requests and incomplete media output are rejected rather than
 reported as successful browser-assisted downloads.
+
+### Clean Browser Assist
+
+The optional checkbox below **Browser-assisted download** and **Browser-assisted stream recording** on Main applies to both buttons. Leave it off to use the normal shared embedded-browser profile; enable it to start with a fresh isolated profile without the existing shared cookies/storage and with no-cache mode. The existing imported cookie file is excluded from the related clean operation, and the flag follows the related media handoff. Normal Download, Save post, Collections and comic checks are not globally converted to clean operations by this Main option.
+
+A clean page can receive fresh cookies or let you sign in during that browser session. It does not replace the normal saved login or provide a persistent account session for future clean monitoring checks. Clean-profile cleanup is attempted without deleting the shared profile; WebView may defer profile deletion, and temporary profiles are never reused.
+
+Clean mode requires isolated-profile support in Android System WebView. If unsupported, the app reports that instead of silently reusing the normal saved profile. Update WebView or knowingly turn clean mode off. Clean mode does not guarantee access or working Google sign-in.
+
+If Google displays a cookie-settings error in Main or monitoring Browser Assist, the app can report that specific page and sanitized host/stage evidence. One user-reported case recovered after clearing app cache/data; that is an observed workaround, not proof of the exact cause. Prefer a clean-session comparison before considering an app-data reset. **Clear storage/data resets app-private settings and sessions and can remove rules, history and retained recovery material; it is not the same action as Clear cache.**
 
 ## Download speed and ETA
 
@@ -153,6 +216,32 @@ request; the app cannot record those streams reliably in the background. DRM
 video is unsupported. Closing or force stopping the app through Android system
 settings also stops its foreground service.
 
+## Subtitles and Original language presets
+
+Enable **Download subtitles**, then use **Choose subtitle language** or edit the expression directly. Choosing a preset fills the field and does not start a download.
+
+| Expression | Request |
+| --- | --- |
+| `en.*` | Available English subtitle variants |
+| `en-orig` | The English track labeled `en-orig`, when exposed by the extractor |
+| `ja-orig` | The Japanese track labeled `ja-orig`, when exposed |
+| `en.*,es` | English variants plus Spanish |
+| `all` | All exposed subtitle languages |
+
+Original presets do not automatically detect the original spoken language or create an unavailable track. **Include automatic subtitles** is a separate option. Use the webpage link rather than only a direct media URL when requesting captions. **Subtitles file only** can export captions without downloading the video.
+
+## Monitoring and saved sessions
+
+Use a supported channel/profile/series link in Monitoring for uploads, live streams or both. Detection, media preparation, recording/download and final saving are separate stages. Test a short task through saving before relying on unattended automation. Failed checks retain the prior baseline; unknown is not offline. Comic update monitoring has separate collection/baseline controls and does not automatically rebuild an existing PDF.
+
+With normal session behavior, applicable imported cookies or the saved embedded-browser session can support access. Importing cookies does not log you into the embedded browser, and signing into that browser does not replace your imported file. Credentials should be configured only where the website needs them.
+
+In Add/Edit monitoring rule, **Do not use saved cookies or website data for this link** saves a clean policy for that rule. Use the existing **Test link / Check now** after saving. The clean policy follows related download/recording tasks and clean browser inspection; it does not clear the normal profile or change another rule. Account-only sources may fail without the saved session. A separate one-off Check without cookies button and separate persistent imported-cookie files per website are not part of the confirmed update.
+
+Schedules initially use the device's time-zone identifier; saved rules retain their stored zone. Check the zone shown by the editor, especially after travel. Android background limits, website access and network availability can delay checks.
+
+See [the monitoring instructions](docs/USER_GUIDE.md#monitoring), [clean monitoring checks](docs/USER_GUIDE.md#clean-monitoring-checks) and the [per-website tables](docs/USER_GUIDE.md#website-support-and-dedicated-handlers) for supported routes, account requirements and test evidence.
+
 ## Updates, cookies, and diagnostics
 
 On each fresh launch, the app checks the nightly yt-dlp engine if no download
@@ -173,16 +262,22 @@ log** copies the current engine output for troubleshooting.
 ## Open and build
 
 1. Extract this project.
-2. Open the extracted `ytdlpMobile-v0.6.3` folder in Android Studio.
+2. Open the complete project root containing `app/`, the root Gradle files and the Gradle wrapper in Android Studio.
 3. Allow Gradle to sync.
 4. Connect an Android 10+ device and select **Run**.
 
-The first Gradle sync downloads the Android wrapper and FFmpeg dependencies.
-Install the Android NDK from Android Studio SDK Manager if prompted. CMake is
-not required. When updating an already extracted older source tree, remove
-`app/.cxx` and `app/build` before building; a newly extracted folder has no
-cached Ninja state.
-The APK is intentionally large because it contains Python, yt-dlp, and FFmpeg.
+The first Gradle sync resolves dependencies. Use the project's configured JDK/SDK/NDK; the [Build Guide](docs/BUILDING.md) describes the reviewed configuration and complete release checks. The current packaging uses Android NDK C++ runtimes; CMake is not required for the supplied prebuilt overlay. The APK is intentionally large because it includes Python, yt-dlp and FFmpeg.
+
+The supplied 1.0.92 source patch sets `versionName = "1.0.92"` and `versionCode = 151` in `app/build.gradle.kts`. Use a larger code if 151 or higher has already been distributed. An update also needs the same application ID and signing key. Updating the yt-dlp engine or a GitHub tag does not change an already installed app's version label.
+
+A changed/new-files ZIP is not the full project. Apply the 1.0.92 source ZIP at the repository root over complete 1.0.91. The earlier revised clean-session ZIP used app-relative `src/main/...` paths and belongs inside `app/`; inspect each package's layout before merging. Keep all earlier features, assets, classes and dependencies, and build the complete merged tree.
+
+### Testing scope
+
+The 1.0.92 work passed **21 focused JUnit tests** in a desktop Kotlin harness using production helper sources with facades for unrelated Android/rendering/logging/native dependencies, plus injected-JavaScript syntax checks for eight boolean variants. These check the supplied public configuration and compatibility rules; they are not end-to-end provider downloads.
+
+No full 1.0.92 Android build, emulator session, real-provider completed download or exact signed-APK/device playback result was established during that patch work. Preserve the successful local-phone reports for the workflows and versions actually tested. A new server or current layout still needs its own playback/result check. See [the changelog](CHANGELOG.md) for historical evidence and limitations.
+
 
 ## Custom arguments
 
@@ -198,3 +293,5 @@ files through Android's MediaStore. Executable/config options are also blocked.
 
 Only download media you are authorized to save, and follow the applicable
 site terms and copyright law.
+
+For dependency notices and the pending application-license review, see [Third-party notices](THIRD_PARTY_NOTICES.md) and the [Build Guide](docs/BUILDING.md#dependencylicense-review).
