@@ -21,6 +21,11 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
         "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform")
     private val adFrames=ConcurrentHashMap<String,Long>()
     private val candidates=ConcurrentHashMap<String,Candidate>();private val players=ConcurrentHashMap<String,Player>()
+    private data class BrowserPlaylist(val frame: String,val body: String)
+    private val browserPlaylists=linkedMapOf<String,BrowserPlaylist>()
+    private val imageTsEvidence=linkedMapOf<String,String>()
+    private val checkedUrls=linkedSetOf<String>()
+    private val verified=linkedMapOf<String,Pair<Candidate,JSONObject>>()
     private var choice=PlaybackChoice.get(activity,initial);@Volatile private var generation=0L;private var busy=false;private var documentToken="";private var settleUntil=0L;@Volatile private var closed=false
     private val script=activity.assets.open("browser-download-discovery.js").bufferedReader().use { it.readText() }
     init {
@@ -28,8 +33,9 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
             WebViewCompat.addWebMessageListener(web,"YtdlpDownloadEvents",setOf("*")) { _,message,origin,isMainFrame,_->
                 if(origin.scheme !in setOf("https","http") || closed) return@addWebMessageListener
                 val raw=message.data ?: return@addWebMessageListener
-                if(raw.length>16000) return@addWebMessageListener
+                if(raw.length>112000 || (raw.length>16000 && !BrowserImageTsFallback.sameHttpsHost(origin.toString(),"aki-h.stream"))) return@addWebMessageListener
                 val j=runCatching { JSONObject(raw) }.getOrNull() ?: return@addWebMessageListener
+                if(raw.length>16000 && j.optString("kind")!="hls_snapshot") return@addWebMessageListener
                 val page=j.optString("page")
                 if(runCatching { URI(page).host!=origin.host }.getOrDefault(true)) return@addWebMessageListener
                 val frame=j.optString("frame").take(100);val now=System.currentTimeMillis()
@@ -48,11 +54,28 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
                         PlaybackChoice.save(activity,web.url ?: initial,next.audio,next.server)
                     }
                     "ad" -> if(j.optBoolean("playing")) { adFrames[frame]=now;candidates.values.filter { it.frame==frame }.forEach { candidates.remove(it.url) } } else adFrames.remove(frame)
+                    "hls_snapshot" -> {
+                        val u=j.optString("url");val body=j.optString("body")
+                        if(BrowserImageTsFallback.scope(web.url ?: initial,page,u) && body.length in 1..96000 && body.trimStart('\uFEFF',' ','\r','\n','\t').startsWith("#EXTM3U")) {
+                            if(u !in browserPlaylists && browserPlaylists.size>=12) browserPlaylists.remove(browserPlaylists.keys.first())
+                            browserPlaylists[u]=BrowserPlaylist(frame,body)
+                        }
+                    }
+                    "image_ts" -> {
+                        val u=j.optString("url")
+                        if(BrowserImageTsFallback.sameHttpsHost(web.url ?: initial,"aki-h.com") && BrowserImageTsFallback.sameHttpsHost(page,"aki-h.stream") && BrowserImageTsFallback.sameHttpsHost(u,"hen01.top") && u !in imageTsEvidence) {
+                            if(imageTsEvidence.size>=256) imageTsEvidence.remove(imageTsEvidence.keys.first())
+                            val firstForFrame=frame !in imageTsEvidence.values
+                            imageTsEvidence[u]=frame
+                            if(firstForFrame) checkedUrls.removeAll(browserPlaylists.filterValues { it.frame==frame }.keys)
+                        }
+                    }
                     "network" -> {
                         val u=j.optString("url");val kind=j.optString("mediaKind")
                         if(allowed(u)) {
                             val old=candidates[u]
-                            candidates[u]=Candidate(u,now,frame,kind,old?.headers.orEmpty().ifEmpty { mapOf("Referer" to page,"Origin" to "${origin.scheme}://${origin.authority}") })
+                            val stronger=BrowserCandidatePolicy.priority(kind,u)>=BrowserCandidatePolicy.priority(old?.mediaKind.orEmpty(),u)
+                            candidates[u]=Candidate(u,old?.at ?: now,frame,if(stronger) kind else old!!.mediaKind,old?.headers.orEmpty().ifEmpty { mapOf("Referer" to page,"Origin" to "${origin.scheme}://${origin.authority}") })
                             trim()
                         }
                     }
@@ -67,15 +90,18 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
     }
     fun navigation() { documentToken="";settleUntil=System.currentTimeMillis()+2000;reset() }
     fun ready() { web.evaluateJavascript(script,null) }
-    fun close() { closed=true;generation++;candidates.clear();players.clear() }
-    private fun reset() { generation++;candidates.clear();players.clear();adFrames.clear() }
-    private fun trim() { if(candidates.size>80) candidates.values.sortedBy { it.at }.take(candidates.size-80).forEach { candidates.remove(it.url) } }
+    fun close() { closed=true;reset() }
+    private fun reset() { generation++;candidates.clear();players.clear();adFrames.clear();checkedUrls.clear();verified.clear();browserPlaylists.clear();imageTsEvidence.clear() }
+    private fun trim() {
+        val noisy=candidates.values.filterNot { BrowserCandidatePolicy.protects(it.mediaKind,it.url) }
+        if(noisy.size>80) noisy.sortedBy { it.at }.take(noisy.size-80).forEach { candidates.remove(it.url,it) }
+    }
     fun observe(url: String,headers: Map<String,String>) {
         if(!allowed(url) || closed) return
         val range=headers.keys.any { it.equals("range",true) }
         if(!range && !MediaUrlClassifier.isDirectMediaUrl(url)) return
         val old=candidates[url]
-        candidates[url]=Candidate(url,System.currentTimeMillis(),old?.frame.orEmpty(),old?.mediaKind ?: if(range) "range" else "url",headers.filterKeys {
+        candidates[url]=Candidate(url,old?.at ?: System.currentTimeMillis(),old?.frame.orEmpty(),old?.mediaKind ?: if(range) "range" else "url",headers.filterKeys {
             val name = it.lowercase()
             name in setOf("referer","origin","user-agent","cookie","authorization") ||
                 (vimeoInitial && name in vimeoHeaders && VimeoBrowserVod.media(url) && URI(url).path.orEmpty().endsWith(".m3u8", true))
@@ -97,17 +123,33 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
         if(adFrames[documentToken]?.let { now-it<5000 }==true) { status("An in-video ad appears to be playing. Wait for the intended video, then detect again.");return }
         val active=players.values.filter { now-it.at<5000 && adFrames[it.frame]?.let { time -> now-time<5000 }!=true }.sortedByDescending { it.area }
         val frameIds=active.map { it.frame }.toSet()
-        val eligible=candidates.values.filter { adFrames[it.frame]?.let { time -> now-time<5000 }!=true && it.mediaKind in setOf("hls","dash","video","player","range","url") }
+        val eligible=candidates.values.filter { adFrames[it.frame]?.let { time -> now-time<5000 }!=true && it.mediaKind in BrowserCandidatePolicy.kinds && !MediaUrlClassifier.isExpired(it.url) }
         val bound=eligible.filter { it.frame in frameIds }
-        val pool=(if(bound.any { it.mediaKind in setOf("hls","video","player") }) bound else eligible)
-            .sortedWith(compareByDescending<Candidate> { it.frame in frameIds }.thenByDescending { it.mediaKind in setOf("hls","video","player") }.thenByDescending { it.at }).take(10)
-        if(pool.isEmpty()) { status("No verified playback requests yet. Play the intended video, then detect again.");MonitoringStore.log(activity,"download detection: candidates=0; activeFrames=${active.size}; content observer enabled");return }
+        val unchecked=eligible.filterNot { it.url in checkedUrls }
+        val pool=unchecked.sortedWith(compareByDescending<Candidate> { BrowserCandidatePolicy.priority(it.mediaKind,it.url) }
+            .thenByDescending { it.frame in frameIds }.thenBy { it.at }).take(BrowserCandidatePolicy.batchSize)
+        verified.entries.removeAll { (url,pair) ->
+            val (candidate,info)=pair
+            val expected=active.firstOrNull { it.frame==candidate.frame }?.duration ?: active.singleOrNull()?.duration ?: 0.0
+            val found=info.optDouble("_app_expected_duration",0.0)
+            MediaUrlClassifier.isExpired(url) || adFrames.containsKey(candidate.frame) || (expected>0 && found>0 && kotlin.math.abs(expected-found)>maxOf(10.0,expected*0.03))
+        }
+        val prior=verified.values.toList()
+        val snapshots=browserPlaylists.toMap()
+        val observedChunks=imageTsEvidence.toMap()
+        if(pool.isEmpty() && prior.isEmpty()) {
+            status(if(eligible.isEmpty()) "No verified playback requests yet. Play the intended video, then detect again." else "No complete media could be verified from the requests checked so far. Keep the intended video playing, then detect again to check new requests.")
+            MonitoringStore.log(activity,"download detection: pending=0; alreadyChecked=${checkedUrls.size}; activeFrames=${active.size}; URL values omitted")
+            return
+        }
+        MonitoringStore.log(activity,"download detection: eligible=${eligible.size}; pending=${unchecked.size}; batch=${pool.size}; confirmedPlaylists=${unchecked.count { it.mediaKind=="hls" }}; previouslyVerified=${prior.size}; URL values omitted")
         busy=true;val epoch=generation;val page=web.url ?: initial;val agent=web.settings.userAgentString;val pageTitle=web.title.orEmpty();val selectedChoice=choice
         status("Verifying the playing video's playlists and complete duration…")
         Thread {
             val rejected=linkedMapOf<String,Int>()
+            val finished=linkedSetOf<String>()
             val results=mutableListOf<Pair<Candidate,JSONObject>>();val deadline=System.nanoTime()+75_000_000_000L
-            if (VimeoBrowserVod.page(page)) {
+            if (VimeoBrowserVod.page(page) && prior.isEmpty()) {
                 val player = active.singleOrNull()
                 if (player != null && VimeoBrowserVod.page(player.page) && !player.drm) {
                     val playlists = bound.filter { it.frame == player.frame && VimeoBrowserVod.media(it.url) &&
@@ -130,6 +172,7 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
                             val candidate = byUrl.getValue(chosen.root)
                             access.active()
                             results += candidate to access.completePlan(chosen.info)
+                            finished += candidate.url
                             MonitoringStore.log(activity,"Vimeo browser download: verified matching complete video and audio playlists; segments=${chosen.info.optInt("_app_expected_segments")}; URL/header values omitted")
                         } else {
                             MonitoringStore.log(activity,"Vimeo browser download: no matching complete pair; playlistCandidates=${playlists.size}; standard detection retained")
@@ -142,12 +185,27 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
             for(candidate in pool.takeIf { results.isEmpty() }.orEmpty()) {
                 if(closed || generation!=epoch || System.nanoTime()>deadline) break
                 val player=active.firstOrNull { it.frame==candidate.frame } ?: active.singleOrNull()
+                finished += candidate.url
                 try {
                     val access=VerifiedMediaAccess(page,agent,{ target ->
                         val h=if(URI(target).host==URI(candidate.url).host) candidate.headers else candidate.headers.filterKeys { it.lowercase() in setOf("referer","origin","user-agent") }
                         h.filterKeys { !it.equals("cookie",true) } + mapOf("Cookie" to (h.entries.firstOrNull { it.key.equals("cookie",true) }?.value ?: cookieManager.getCookie(target).orEmpty()))
                     },{ closed || generation!=epoch || System.nanoTime()>deadline })
-                    val info=access.plan(candidate.url,page,pageTitle.ifBlank { player?.title.orEmpty() },player?.duration ?: 0.0,DownloadMediaPolicy.audioOnly(candidate.url))
+                    val info=try {
+                        access.plan(candidate.url,page,pageTitle.ifBlank { player?.title.orEmpty() },player?.duration ?: 0.0,DownloadMediaPolicy.audioOnly(candidate.url), requirePlaylist=BrowserCandidatePolicy.requiresPlaylist(candidate.mediaKind))
+                    } catch(e: VerifiedMediaAccess.MissingPlaylist) {
+                        val seen=snapshots[candidate.url] ?: throw e
+                        if(player==null || player.frame!=seen.frame || player.drm || !BrowserImageTsFallback.scope(page,player.page,candidate.url) || DownloadMediaPolicy.audioOnly(candidate.url)) throw e
+                        val matched=observedChunks.filterValues { it==seen.frame }.keys
+                        BrowserImageTsFallback.build(candidate.url,seen.body,page,pageTitle.ifBlank { player.title },player.duration,matched, verifyFirstSegment={ segment ->
+                            val sample=VerifiedMediaAccess(player.page,agent,{ _ -> emptyMap() },{ closed || generation!=epoch },budgetMs=4500,
+                                allowedUrl={ BrowserImageTsFallback.sameHttpsHost(it,"hen01.top") }).read(segment,useRange=false)
+                            MonitoringStore.log(activity,"Browser Assist checked first segment bytes; imageLabeledTransport=${sample.mislabeledTs}; URL/header values omitted")
+                            sample.mislabeledTs
+                        }) { target ->
+                            access.headers(target).filterKeys { it.lowercase() in setOf("referer","origin","user-agent") }
+                        }.also { MonitoringStore.log(activity,"Browser Assist used the playing frame’s snapshot for image-labeled transport segments; expectedSegments=${it.optInt("_app_expected_segments")}; URL/header values omitted") }
+                    }
                     val duration=info.optDouble("_app_expected_duration",0.0);val expected=player?.duration ?: 0.0
                     if(expected>0 && duration>0 && kotlin.math.abs(expected-duration)>maxOf(10.0,expected*0.03)) {
                         MonitoringStore.log(activity,"download candidate rejected: duration mismatch; playerSeconds=${expected.toInt()}; playlistSeconds=${duration.toInt()}; values omitted");continue
@@ -158,6 +216,7 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
                     results+=candidate to info
                     MonitoringStore.log(activity,"download candidate verified; kind=${candidate.mediaKind}; expectedSeconds=${duration.toInt()}; segments=${info.optInt("_app_expected_segments")}; activeFrame=${candidate.frame in frameIds}; URL values omitted")
                 } catch(e: Exception) {
+                    if(e is java.util.concurrent.CancellationException || System.nanoTime()>deadline) finished.remove(candidate.url)
                     val kind=MonitoringFailure.kind(MonitoringStore.error(e))
                     rejected[kind]=(rejected[kind] ?: 0)+1
                     MonitoringStore.log(activity,"download candidate rejected; kind=${candidate.mediaKind}; reason=$kind; ${MonitoringStore.error(e)}; URL/header values omitted")
@@ -166,10 +225,14 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
             activity.runOnUiThread {
                 busy=false
                 if(closed || epoch!=generation) { status("Playback changed while checking. Play the new selection and detect again.");return@runOnUiThread }
+                checkedUrls.addAll(finished)
+                results.forEach { verified[it.first.url]=it }
+                val pending=candidates.values.any { it.url !in checkedUrls && it.mediaKind in BrowserCandidatePolicy.kinds && !adFrames.containsKey(it.frame) && !MediaUrlClassifier.isExpired(it.url) }
+                val allVerified=verified.values.toList()
                 // Prefer the master over its inspected children, retaining all renditions for the preset.
-                val children=results.flatMap { (_,info)->val f=info.optJSONArray("formats");(0 until (f?.length() ?: 0)).mapNotNull { f?.optJSONObject(it)?.optString("url") } }.toSet()
-                val roots=results.filter { (candidate,info)->candidate.url !in children || (info.optJSONArray("formats")?.length() ?: 0)>1 }.ifEmpty { results }
-                if(roots.isEmpty()) { status("No complete media could be verified. "+(if(rejected.isEmpty()) "No verified playable source." else "Rejected: "+rejected.entries.joinToString { "${it.key} (${it.value})" }+".")+" Keep the video playing and retry; see monitoring log. If Chrome works, try Clean Browser Assist.");return@runOnUiThread }
+                val children=allVerified.flatMap { (_,info)->val f=info.optJSONArray("formats");(0 until (f?.length() ?: 0)).mapNotNull { f?.optJSONObject(it)?.optString("url") } }.toSet()
+                val roots=allVerified.filter { (candidate,info)->candidate.url !in children || (info.optJSONArray("formats")?.length() ?: 0)>1 }.ifEmpty { allVerified }
+                if(roots.isEmpty()) { status("No complete media verified in this batch. "+(if(pending) "Tap Detect again to check the remaining requests." else "Keep the video playing, then Detect again to check new requests.")+" See monitoring log for details.");return@runOnUiThread }
                 fun choose(pair: Pair<Candidate,JSONObject>) {
                     val (candidate,info)=pair
                     status("Selected ${info.optDouble("_app_expected_duration").toInt()} seconds; preparing download…")
@@ -183,7 +246,7 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
                         .setPositiveButton("Audio only") { _,_->finishSelection() }.setNegativeButton("Detect again",null).show()
                     else finishSelection()
                 }
-                if (roots.size == 1) {
+                if (roots.size == 1 && !pending) {
                     choose(roots[0])
                 } else {
                     fun submitAll() {
@@ -228,8 +291,8 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
                             else "${info.optJSONArray("formats")?.length() ?: 1} format(s)"
                         "${index + 1}. ${info.optString("title").take(35)} · $duration · $type"
                     }.toTypedArray()
-                    status("Choose a source or download all ${roots.size}.")
-                    AlertDialog.Builder(activity).setTitle("Choose the intended video")
+                    status(if(pending) "Choose a verified source or check more requests." else "Choose a source or download all ${roots.size}.")
+                    val chooser=AlertDialog.Builder(activity).setTitle("Choose the intended video")
                         .setItems(labels) { _, which -> choose(roots[which]) }
                         .setPositiveButton("Download all") { _, _ ->
                             if (hasAudioOnly) AlertDialog.Builder(activity).setTitle("Include audio-only sources?")
@@ -238,7 +301,9 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
                                 .setNegativeButton("Cancel", null).show()
                             else submitAll()
                         }
-                        .setNegativeButton("Cancel", null).show()
+                        .setNegativeButton("Cancel", null)
+                    if(pending) chooser.setNeutralButton("Check more") { _,_->detect() }
+                    chooser.show()
                 }
             }
         }.start()

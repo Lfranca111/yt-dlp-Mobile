@@ -20,7 +20,7 @@ internal object AppUpdatePolicy {
     const val API="https://api.github.com/repos/$REPO/releases/latest"
     const val PAGE="https://github.com/$REPO/releases"
     fun newer(tag: String,current: String): Boolean {
-        fun parts(s: String): List<Long>? { val raw=s.removePrefix("v");if(!raw.matches(Regex("[0-9]+(\\.[0-9]+)*"))) return null;return raw.split('.').map { it.toLongOrNull() ?: return null } }
+        fun parts(s: String): List<Long>? { val raw=if(s.startsWith('v',ignoreCase=true)) s.substring(1) else s;if(!raw.matches(Regex("[0-9]+(\\.[0-9]+)*"))) return null;return raw.split('.').map { it.toLongOrNull() ?: return null } }
         val a=parts(tag) ?: return false;val b=parts(current) ?: return false
         for(i in 0 until maxOf(a.size,b.size)) { val x=a.getOrElse(i){0};val y=b.getOrElse(i){0};if(x!=y) return x>y }
         return false

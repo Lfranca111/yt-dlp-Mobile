@@ -11,8 +11,8 @@ android {
         applicationId = "com.linfranca.ytdlpmobile"
         minSdk = 29
         targetSdk = 35
-        versionCode = 149
-        versionName = "1.0.92"
+        versionCode = 152
+        versionName = "1.0.93"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

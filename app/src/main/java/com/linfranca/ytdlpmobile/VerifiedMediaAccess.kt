@@ -11,7 +11,8 @@ internal class VerifiedMediaAccess(private val referer: String,private val agent
     private val extra: (String)->Map<String,String> = { emptyMap() },private val stopped: ()->Boolean = { false },
     private val session: MediaCookieJar = MediaCookieJar(),budgetMs: Long=90000,
     private val allowedUrl: (String)->Boolean = { true }) {
-    data class Content(val url: String,val text: String,val hls: Boolean,val video: Boolean,val ext: String="")
+    class MissingPlaylist : IllegalStateException("HLS-labeled response did not contain a playlist")
+    data class Content(val url: String,val text: String,val hls: Boolean,val video: Boolean,val ext: String="",val mislabeledTs: Boolean=false)
     private val deadline=System.nanoTime()+budgetMs.coerceIn(1,90000)*1_000_000L
     private var requests=0
     fun active() { if(stopped()) throw CancellationException("Media inspection canceled");check(System.nanoTime()<deadline) { "Media inspection timed out" } }
@@ -62,15 +63,16 @@ internal class VerifiedMediaAccess(private val referer: String,private val agent
                         val webm=b.size>=4 && b[0]==0x1a.toByte() && b[1]==0x45.toByte() && b[2]==0xdf.toByte() && b[3]==0xa3.toByte()
                         val type=conn.contentType.orEmpty().substringBefore(';').lowercase()
                         val video=(mp4 || webm || type in setOf("video/mp4","video/webm")) && b.isNotEmpty() && !prefix.startsWith('<') && !prefix.startsWith('{')
-                        return Content(target,"",false,video,if(webm || type=="video/webm") "webm" else "mp4")
+                        return Content(target,"",false,video,if(webm || type=="video/webm") "webm" else "mp4", BrowserImageTsFallback.isMislabeledTs(type,b))
                     }
                 }
             } finally { conn.disconnect() }
         }
         error("Too many media redirects")
     }
-    fun plan(raw: String,page: String,title: String,expected: Double=0.0,allowAudioOnly: Boolean=false): JSONObject {
+    fun plan(raw: String,page: String,title: String,expected: Double=0.0,allowAudioOnly: Boolean=false, requirePlaylist: Boolean=false): JSONObject {
         val response=read(raw)
+        if(requirePlaylist && !response.hls) throw MissingPlaylist()
         val info=if(response.hls) HlsDownloadPlan.build(response.url,response.text,page,title,::headers,allowAudioOnly) { read(it).also { r -> check(r.hls) { "A playlist rendition returned non-HLS content" } }.text }
         else {
         check(response.video) { "Selected response is not a verified playlist or video" }

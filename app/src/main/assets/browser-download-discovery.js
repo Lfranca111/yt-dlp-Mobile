@@ -41,9 +41,23 @@
       }).observe({type:'resource',buffered:true});
     } catch (_) {}
   }
+  // Observe only bytes the player has already requested. Never issue a new request here.
+  const imageTs = (data,mime) => /^(image\/(?:webp|png|jpe?g))(?:;|$)/i.test(mime||'') && data && data.length>564 && [0,188,376,564].every(i=>data[i]===0x47);
+  const snapshot=(url,body)=>{ if(location.hostname==='aki-h.stream' && body && body.length<=96000) send({kind:'hls_snapshot',url,body}); };
+  const observeBrowserBytes=(url,data,mime)=>{if (imageTs(data,mime)) send({kind:'image_ts',url});};
+  const snapshotFetch=async (reader,first,url,mime)=>{
+    const data=first.value;
+    if(!data) { classify(url,'',mime);return; }
+    const decoder=new TextDecoder(); const prefix=decoder.decode(data.slice(0,128));
+    classify(url,prefix,mime);observeBrowserBytes(url,data,mime);
+    if(location.hostname!=='aki-h.stream' || !prefix.replace(/^\uFEFF/,'').trimStart().startsWith('#EXTM3U')) return;
+    let bytes=data.byteLength,body=decoder.decode(data,{stream:true});
+    while(bytes<=96000){const next=await reader.read(); if(next.done){snapshot(url,body+decoder.decode());return;} bytes+=next.value.byteLength;if(bytes<=96000)body+=decoder.decode(next.value,{stream:true});}
+  };
   const classify = (url,text,mime) => {
     if(String(text||'').replace(/^\uFEFF/,'').trimStart().startsWith('#EXTM3U')) network(url,'hls');
-    else if(/(?:mpegurl|dash\+xml)/i.test(mime||'')) network(url,/dash/i.test(mime)?'dash':'hls');
+    else if(/mpegurl/i.test(mime||'')) network(url,'hls_hint');
+    else if(/dash\+xml/i.test(mime||'')) network(url,'dash');
     else if(/video\/(?:mp4|webm)/i.test(mime||'')) network(url,'video');
   };
   if(window.fetch) {
@@ -51,11 +65,11 @@
     window.fetch=function(){return original.apply(this,arguments).then(response=>{
       try {
         const mime=response.headers.get('content-type')||'';
-        if(/mpegurl|dash\+xml|video\/(mp4|webm)/i.test(mime)) classify(response.url,'',mime);
+        if(!/mpegurl/i.test(mime) && /dash\+xml|video\/(mp4|webm)/i.test(mime)) classify(response.url,'',mime);
         else if(response.body) {
           const reader=response.clone().body.getReader();
-          reader.read().then(result=>{if(result.value) classify(response.url,new TextDecoder().decode(result.value.slice(0,128)),mime);reader.cancel().catch(()=>{});}).catch(()=>{});
-        }
+          reader.read().then(result=>snapshotFetch(reader,result,response.url,mime)).catch(()=>classify(response.url,'',mime)).finally(()=>reader.cancel().catch(()=>{}));
+        } else classify(response.url,'',mime);
       } catch(_) {}
       return response;
     });};
@@ -65,10 +79,18 @@
   XMLHttpRequest.prototype.send=function(){
     this.addEventListener('load',()=>{
       try {
-        let prefix='';
-        if(this.responseType==='' || this.responseType==='text') prefix=this.responseText.slice(0,128);
-        else if(this.responseType==='arraybuffer' && this.response) prefix=new TextDecoder().decode(this.response.slice(0,128));
-        classify(this.responseURL||this.__ydlpUrl,prefix,this.getResponseHeader('content-type'));
+        const url=this.responseURL||this.__ydlpUrl,mime=this.getResponseHeader('content-type');
+        let prefix='',body='';
+        if(this.responseType==='' || this.responseType==='text') { const t=this.responseText;prefix=t.slice(0,128);if(t.length<=96000)body=t; }
+        else if(this.responseType==='arraybuffer' && this.response) {
+          const data=new Uint8Array(this.response), decoder=new TextDecoder();prefix=decoder.decode(data.slice(0,128));
+          if(data.length<=96000 && prefix.replace(/^\uFEFF/,'').trimStart().startsWith('#EXTM3U'))body=decoder.decode(data);
+          observeBrowserBytes(url,data,mime);
+        } else if(this.responseType==='blob' && this.response && /^image\//i.test(mime||'')) {
+          this.response.slice(0,752).arrayBuffer().then(b=>observeBrowserBytes(url,new Uint8Array(b),mime)).catch(()=>{});
+        }
+        classify(url,prefix,mime);
+        if(prefix.replace(/^\uFEFF/,'').trimStart().startsWith('#EXTM3U')) snapshot(url,body);
       } catch(_) {}
     },{once:true});return sendXHR.apply(this,arguments);
   };

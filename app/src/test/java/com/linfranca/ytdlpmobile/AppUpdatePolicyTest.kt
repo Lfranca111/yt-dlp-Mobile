@@ -11,6 +11,23 @@ class AppUpdatePolicyTest {
     @Test fun numericVersionsAndDevelopmentBuilds() {
         assertTrue(AppUpdatePolicy.newer("v1.0.100","1.0.65"));assertFalse(AppUpdatePolicy.newer("1.0.63","1.0.65"));assertFalse(AppUpdatePolicy.newer("v1.0.65","1.0.65"));assertFalse(AppUpdatePolicy.newer("v1.0.66-rc1","1.0.65"));assertFalse(AppUpdatePolicy.newer("bad","1.0.65"));assertFalse(AppUpdatePolicy.newer("999999999999999999999999","1.0.65"));assertFalse(AppUpdatePolicy.newer("1.0.65.0","1.0.65"))
     }
+    @Test fun acceptsExactlyOneOptionalReleasePrefix() {
+        listOf("v1.0.93", "V1.0.93", "1.0.93").forEach {
+            assertTrue(it, AppUpdatePolicy.newer(it, "1.0.92"))
+        }
+        assertTrue(AppUpdatePolicy.newer("1.0.93", "V1.0.92"))
+        listOf("V1.0.92", "V1.0.91", "V1.0.93-rc1", "vV1.0.93", "VV1.0.93", "V1..93", "V").forEach {
+            assertFalse(it, AppUpdatePolicy.newer(it, "1.0.92"))
+        }
+    }
+    @Test fun retainsOriginalTagAndAssetUrl() {
+        val tag = "V1.0.93"
+        val url = "https://github.com/Lfranca111/yt-dlp-Mobile/releases/download/$tag/universal.apk"
+        val metadata = AppUpdatePolicy.release(release(asset(url=url)).put("tag_name", tag))
+        val payload = JSONObject(AppUpdatePolicy.downloadPayload(metadata))
+        assertEquals(tag, payload.getString("tag"))
+        assertEquals(url, payload.getString("url"))
+    }
     @Test fun trustedRedirectsOnly() {
         assertTrue(AppUpdatePolicy.allowed("https://release-assets.githubusercontent.com/path?sig=value"))
         listOf("http://github.com/path","https://github.com.evil.test/a","https://evil.test/github.com","https://user@github.com/a","https://github.com:444/a","file:///tmp/a").forEach { assertFalse(it,AppUpdatePolicy.allowed(it)) }
