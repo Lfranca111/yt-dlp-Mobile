@@ -1,8 +1,22 @@
 # yt-dlp Mobile User Guide
 
-## 1.0.87 additions
+## About this guide
 
-This section documents the accumulated **1.0.75–1.0.87** changes after 1.0.74. The earlier guide remains below. New instructions here apply to 1.0.87, while earlier version/test statements retain their original scope.
+This guide covers **1.0.92**, including the 1.0.88–1.0.92 additions after 1.0.87. See the [changelog](../CHANGELOG.md) for release history. Availability depends on the page, selected server, current website behavior, access and installed yt-dlp engine. Historical testing results keep their original scope.
+
+## Changes since 1.0.87
+
+- **1.0.88:** subtitle language/Original presets, compatibility evidence, provider parsing and media/finalization checks.
+- **1.0.89:** newer AniWaves episode/audio/server controls and current h123 server-control recovery.
+- **1.0.90:** observed Server 1/6 player-route compatibility and longer bounded preparation for those providers.
+- **1.0.91:** Main/monitoring Google cookie-error diagnostics and the optional clean-browser/clean-monitoring policies.
+- **1.0.92:** h123-family recognition and server discovery that no longer require a particular provider hostname, expanded same-origin script discovery and additive player diagnostics/DASH hints. Existing specialized methods remain.
+
+Website recognition, preparation, media transfer, finalization and saved-file playback are separate results. See [Current website servers and changing providers](#current-website-servers-and-changing-providers) and [the changelog](../CHANGELOG.md) for scope and validation.
+
+## 1.0.87 additions — retained history
+
+The following instructions introduced the accumulated **1.0.75–1.0.87** changes after 1.0.74. They remain applicable unless a current section states otherwise. Their version-specific testing statements describe those earlier revisions.
 
 - [Save a post as TXT or HTML](#save-a-post-as-txt-or-html)
 - [Review, select or paste post text](#review-select-or-paste-post-text)
@@ -114,19 +128,24 @@ Mobile diagnostics include range/status/header-presence information with sensiti
 
 Save-post diagnostics report capture reasons and article/body/match/candidate counts while omitting captured text and HTML. When reporting a failure, include app version, page type, expansion/selection steps and diagnostic output. Inspect other log content before sharing.
 
-This guide covers the **1.0.74 release target**. See the [changelog](../CHANGELOG.md#1074--release-target) for changes since 1.0.63. Website support depends on page type, current site behavior and the installed yt-dlp engine.
+The earlier 1.0.74 and 1.0.87 release notes are historical. Current instructions in this guide apply to **1.0.92**; refer to the [changelog](../CHANGELOG.md) for the scope of each update.
 
 ## Contents
 
+- [Changes since 1.0.87](#changes-since-1087)
 - [Choosing the right screen and button](#choosing-the-right-screen-and-button)
 - [Appearance and display](#appearance-and-display)
 - [App updates and recovery](#app-updates-and-recovery)
 - [Regular video and audio downloads](#regular-video-and-audio-downloads)
 - [Cookies and signed-in downloads](#cookies-and-signed-in-downloads)
 - [Browser-assisted download](#browser-assisted-download)
+- [Clean Browser Assist](#clean-browser-assist)
+- [Google cookie-error page](#google-cookie-error-page)
 - [Website support and dedicated handlers](#website-support-and-dedicated-handlers)
+- [Current website servers and changing providers](#current-website-servers-and-changing-providers)
 - [Queue, retries and partial media](#queue-retries-and-partial-media)
 - [Monitoring](#monitoring)
+- [Clean monitoring checks](#clean-monitoring-checks)
 - [Custom monitoring sources](#custom-monitoring-sources)
 - [Comic update monitoring](#comic-update-monitoring)
 - [Live stream recording](#live-stream-recording)
@@ -146,6 +165,7 @@ The three main pages are **Collections**, **Main**, and **Monitoring**. Use thei
 | Download | A normal video, audio, or playlist webpage link |
 | Browser-assisted download | A video that plays on its website but fails through the normal downloader |
 | Browser-assisted stream recording | Capturing a supported playing live stream until you stop |
+| Save post as text | Exporting a readable post body as TXT or HTML; attached media is excluded |
 | Download collection | Supported comic, album, gallery, post, or result-page links |
 | Convert / Make PDF | Reviewing images and creating an ordered PDF |
 | Add monitoring link | Scheduling supported upload/live checks |
@@ -154,6 +174,8 @@ The three main pages are **Collections**, **Main**, and **Monitoring**. Use thei
 | Appearance & display | Choosing the app theme and orientation |
 
 **Example:** To save a complete social media video, first use the full post link with **Download**. If access requires your account, import cookies. If you want to capture a live broadcast over time, use the stream recorder instead.
+
+The optional clean-browser checkbox below the two Browser Assist buttons applies to assisted downloading and stream recording. It is a browser-session option, not an output format or a command to clear the whole app. See [Clean Browser Assist](#clean-browser-assist).
 
 ## Appearance and display
 
@@ -198,23 +220,21 @@ MP4 compatibility is not a universal video transcoder. If the site does not offe
 
 ### Playlists and subtitles
 
-Enable **Download full playlist** to request all items in a playlist. Leave it off when you want only the selected video. Private, unavailable, or restricted items may fail.
+Enable **Download full playlist** to request the playlist's items. Leave it off for the selected video. Private, unavailable or restricted items may fail.
 
-Enable **Download subtitles** and choose language patterns such as:
+Enable **Download subtitles**, then use **Choose subtitle language** or edit the language expression yourself. The menu fills the existing field; it does not start a download.
 
-```text
-en.*
-```
+| Choice / expression | Meaning |
+| --- | --- |
+| English / en.* | Match available English subtitle variants |
+| English (Original) / en-orig | Request the track labeled en-orig when the extractor exposes it |
+| Japanese (Original) / ja-orig | Request the track labeled ja-orig when exposed |
+| All languages / all | Request all exposed subtitle languages |
+| en.*,es | Editable example requesting English variants plus Spanish |
 
-For English variants plus Spanish:
+The Original preset uses the selected language's `-orig` code. It does not detect the video's original spoken language, force a source to provide an original track, or convert captions. Availability depends on the extractor and video. The menu includes other language/Original pairs; the field remains editable for custom selections.
 
-```text
-en.*,es
-```
-
-Choose **Subtitles file only** when you want captions without downloading the video. Use the original webpage link because a direct media URL may not expose captions.
-
-Enable **Include automatic subtitles** if you also want machine-generated captions where the source provides them. These options do not guarantee that every video has subtitles or that every player will display them automatically.
+Choose **Subtitles file only** to save captions without downloading video. Use the original webpage URL; a direct media URL may not expose captions. Enable **Include automatic subtitles** when you also want generated captions where offered. A preset alone does not enable that option or guarantee captions exist.
 
 ### Parallel fragments and speed
 
@@ -291,7 +311,11 @@ A desktop Firefox export can be used the same way.
 
 The external browser that exported `cookies.txt` and the app's embedded WebView profile are separate sessions. Importing a cookie file does not log you into Browser Assist or the monitoring browser. Signing into the embedded browser does not replace your imported file.
 
-The app's browser-assisted and monitoring views use the existing persistent WebView profile, so saved cookies/local storage can be reused where the website permits it. State restricted to a particular tab (`sessionStorage`) is not copied to a new background view. Some direct monitoring requests also use applicable imported/browser cookies; this does not guarantee the same access as an interactive browser.
+By default, the app's browser-assisted and monitoring views use the existing persistent WebView profile, so saved cookies/local storage can be reused where the website permits it. State restricted to a particular tab (`sessionStorage`) is not copied to a new background view. Some direct monitoring requests also use applicable imported/browser cookies; this does not guarantee the same access as an interactive browser.
+
+With clean mode enabled, the affected operation excludes the existing shared browser session and imported cookie file. You may complete a login inside the new clean browser, but that does not replace the normal saved session. Clean monitoring starts fresh for each check, so it is unsuitable when the source needs a persistent signed-in session.
+
+An imported Netscape cookie file can contain more than one website. The reviewed implementation does not provide separate persistent imported-cookie files for each website. Export only the intended website when possible; do not describe a private per-job copy as per-website cookie-file storage.
 
 If a website requires an account, either import a fresh cookie file for the normal download or sign in through the relevant embedded browser and retest. A public page loading successfully does not prove that login was reused. See [Monitoring sign-in and recovery](#monitoring-sign-in-and-recovery).
 
@@ -300,12 +324,25 @@ If a website requires an account, either import a fresh cookie file for the norm
 ## Browser-assisted download
 
 1. Paste the video's webpage link.
-2. Tap **Browser-assisted download**.
-3. Complete sign-in or human verification if necessary.
-4. Let advertisements finish and play the intended video for several seconds.
-5. Tap **Detect and download**.
+2. Leave the clean-browser checkbox off to reuse the normal embedded session, or enable it to start without existing website data.
+3. Tap **Browser-assisted download**.
+4. Complete sign-in or human verification if necessary.
+5. Let advertisements finish and play the intended video for several seconds.
+6. Tap **Detect and download**.
 
 This detects a media address and hands it to the regular download engine. It is separate from continuous stream recording.
+
+### Clean Browser Assist
+
+On Main, the clean-browser checkbox is directly below **Browser-assisted download** and **Browser-assisted stream recording**. Its saved setting applies to both buttons. It does not make every normal Download, Save post, collection or comic-monitoring action a clean operation.
+
+Enable it when comparing a failing embedded session with a fresh one. The app opens a separate fresh WebView profile without the existing shared cookies/storage and uses no-cache mode. It preserves the normal saved profile. This is not a global clear-data command and is not a guarantee that a website will permit access.
+
+A clean browser may still receive fresh website cookies or allow you to sign in while it is open. When captured media is handed off, the clean flag follows the related task and the existing imported cookie file is excluded. Do not assume that every website's browser-only storage or authentication state can be reproduced by the download engine.
+
+Clean browsing requires isolated-profile support in Android System WebView. If unavailable, the app reports that clean browsing is unavailable rather than silently loading the shared profile. Update WebView or turn off the option to use normal browsing knowingly.
+
+Cleanup clears the temporary profile's cookies/storage and attempts profile deletion. WebView may defer deletion while a profile is loaded; the profile is never reused and stale clean profiles are considered for cleanup on a later process start. This does not delete your normal saved login.
 
 ### Multiple sources and Download all
 
@@ -331,6 +368,14 @@ Some sites show a blank white page after **Continue with Google** inside Browser
 
 The white page does not establish that your account login failed; it indicates a problem with that embedded sign-in flow. Do not keep submitting credentials to an invisible page.
 
+### Google cookie-error page
+
+A Google page saying there is a problem with cookie settings is separate from a blank page after Google sign-in. The app can recognize this visible error page in Main and monitoring Browser Assist, display a specific status and log the reached host/stage with URL and cookie values omitted. This is diagnostic reporting, not a change that guarantees Google sign-in works inside WebView.
+
+Check the original page in normal Chrome and try the optional clean browser when appropriate. The user reported that clearing the app's cache/data restored one affected case. That observation does not establish the exact cause. Try the narrower clean-session option before considering a full app reset.
+
+**Clear cache** and **Clear storage/data** are different Android actions. Clearing app data resets app-private settings and sessions and can remove rules, queue/history and retained recovery material. Finish active tasks and export what you need first. An exported settings backup does not include every session or recovery file.
+
 ## Website support and dedicated handlers
 
 Support has several layers: an app-specific route, the installed yt-dlp extractor, and interactive Browser Assist. **Recognized** does not mean that video download, live recording, upload monitoring, and live monitoring are all implemented for that site. The following describes routes in the app, not a live availability test of every service.
@@ -343,8 +388,8 @@ This table also includes named extractor and monitoring routes. Many sites and w
 
 | Website | App support | Testing and caveats | How to use it / credentials |
 | --- | --- | --- | --- |
-| AniWaves | Episode playback and series monitoring | Handler fixtures passed; moved-domain redirect observed. Audio and server availability vary. Testing was done successfully on a local mobile device. | Use an episode or supported series link. Choose SUB, S-Sub or DUB and the intended server; use Browser Assist if needed. |
-| h123movies | Movie/episode playback and compatible listings | Handler fixtures passed; moved-domain redirect observed. Inconclusive English metadata can warn without blocking a valid export. Testing was done successfully on a local mobile device. | Use the individual title and select the audio/server. Use Browser Assist if the player needs interaction. |
+| AniWaves | Episode playback and series monitoring; additional preparation for supported newer watch layouts | Handler fixtures passed; moved-domain redirect observed. Testing was done successfully on a local mobile device. Newer layouts exposed compatibility failures; the 1.0.88–1.0.90 additions read current episode/audio/server controls and can use rendered playback preparation. This does not establish that every new server or monitoring route completes. | Use an episode or supported series link. Choose the exposed SUB, S-Sub or DUB group and server. An explicit choice is retained; use Browser Assist if automatic preparation fails. |
+| h123movies | Movie/episode playback, compatible listings and supported current-page server controls | Handler fixtures passed; moved-domain redirect observed. Testing was done successfully on a local mobile device. Later attempts failed in DNS/player preparation, missing server mappings or the old provider-dependent recognition check. Version 1.0.92 adds configuration/control-based recognition and current destinations without a fixed provider list. Capture-based and focused desktop checks passed; live success on every current server is not established. Inconclusive English metadata can warn without blocking an otherwise valid export. | Use the individual title and an exposed server/audio choice. Not all visible servers have a verified automatic resolver. Explicit choices are not silently replaced; try another server deliberately or use Browser Assist. |
 | WCOStream | Episode playback and supported series | Handler fixtures passed. Testing was done successfully on a local mobile device. | Use the episode. In Browser Assist, wait for the countdown, tap **Close** if offered and play the episode. |
 | Bluesky | Exact public video post | Post and route checks only in the automated results. No dedicated profile monitoring. Testing was done successfully on a local mobile device. | Use the public post permalink containing video. No credentials established. |
 | Instagram | Public post/Reel video and extractor fallback | Post route checked. Automated access can fail even on a visible post. Testing was done successfully on a local mobile device. | Use the specific post or Reel. If sign-in is required, use an authorized browser session or import cookies for direct extraction. |
@@ -373,7 +418,7 @@ This table also includes named extractor and monitoring routes. Many sites and w
 | VK (vk.com) | Named extractor-based monitoring route | An earlier desktop probe returned HTTP 418. Testing was done successfully on a local mobile device. | Try the exact video/channel with yt-dlp or Browser Assist. The status alone does not establish a cookie requirement. |
 | VK Video (vkvideo.ru) | Individual videos and recognized creator video listings | Route checked separately from VK Video Live. Testing was done successfully on a local mobile device. | Use the video or supported creator videos link. Separate from VK Video Live. |
 | VK Video Live (live.vkvideo.ru) | Live discovery and finished replay monitoring | Phone detected live tracks on the root; both link forms found the same 40 replays in captures. A host replay decoded with both tracks. The desktop live capture attempt returned HTTP 403. The phone result confirms live detection; it does not establish that automatic recording saved a file. Testing was done successfully on a local mobile device. | Use the root or /records; Live uses the root, Uploads can try /records. Use a replay permalink on Main. No login requirement confirmed for the host replay. |
-| YouTube | Video downloads and upload/live monitoring | Manual phone testing saved a Browser Assist live recording with audio. A monitored startup attempt for the same stream returned HTTP 403. Desktop metadata and live recovery fixture checks passed. Testing was done successfully on a local mobile device. | Use a watch page or channel. If the site requires a session, import signed-in cookies for Main or sign in through Browser Assist. |
+| YouTube | Video downloads and upload/live monitoring; Main/monitoring Browser Assist cookie-error diagnostics | Manual phone testing saved a Browser Assist live recording with audio; a monitored startup attempt returned HTTP 403. Desktop metadata and live-recovery fixture checks passed. Testing was done successfully on a local mobile device. A later Google cookie-error page affected embedded browsing; the user reported recovery after clearing app cache/data. Clean-session options and diagnostics do not guarantee sign-in or recording success. | Use a watch page or channel. Reuse an authorized saved session when needed. For a suspected stale session, compare clean browsing/checks; turn clean mode off if persistent sign-in is required. |
 | Twitch | Videos, archives/clips and channel live monitoring | The desktop homepage request succeeded. No automated end-to-end app recording check. Testing was done successfully on a local mobile device. | Use the clip/VOD or channel root. Subscriber-only streams require authorized access. |
 | X | Extractor downloads and named profile monitoring | Manual phone testing found that direct download needed cookies from a signed-in session. No automatic monitoring download result is recorded here. Testing was done successfully on a local mobile device. | Use the post link or creator profile as appropriate. Try cookies from a signed-in X session for direct download or sign in through Browser Assist. |
 | BitChute | Named extractor-based monitoring route | No automated end-to-end check recorded. Testing was done successfully on a local mobile device. | Use the exact video or test the creator link before enabling automation. |
@@ -387,11 +432,27 @@ This table also includes named extractor and monitoring routes. Many sites and w
 
 For AniWaves, h123movies and WCOStream, an explicit selection does not authorize substituting a different server or audio track. A moved domain must provide matching page and player evidence.
 
+Supported newer AniWaves controls and h123 server buttons are read from the page where available. A visible number in a server selector is not proof that its automatic player resolver succeeds. Version 1.0.92 expands eligible h123-family discovery across compatible domains and current provider maps; it is not a universal change to every website handler. Newer paths supplement the existing methods. Generic application roots, module scripts, iframes, metadata and loading indicators add diagnostic evidence; they do not alone establish site identity or a playable source.
+
+### Current website servers and changing providers
+
+For compatible h123-family movie/episode pages, 1.0.92 can recognize a paired movie/TV provider map associated with the detail controls, or canonical-matching rendered server/player controls, while retaining the other content-identity checks. It no longer requires the page to contain moviesapi.to. A generic app page, a similar domain name or an arbitrary provider link alone does not establish support.
+
+The server selector can read the current website's choices. Verified destinations can use new HTTPS provider domains, changed embed prefixes and server numbers beyond six. Same-origin JavaScript/module-preload references can be inspected without relying on a particular script filename. The old native/specialized resolvers remain available; an unfamiliar eligible provider can use the existing bounded background-browser preparation.
+
+An explicit server choice stays explicit. If that server cannot be verified or fails, choose another deliberately or use Browser Assist. Automatic can continue among exposed choices. The selected player must still match the requested movie or TV/season/episode; conflicting identity, ambiguous frames and invalid destinations are rejected.
+
+These rules reduce dependence on today's provider names and links. They do not guarantee arbitrary future website support: completely changed controls, configuration formats, content-ID encoding, URL shapes, nested players, redirects, authentication or protected media may still need interaction or another update. Main-frame origin restrictions and existing media/duration validation remain. A visible server or successful recognition does not mean its video downloaded successfully.
+
+The supplied December 18 captures exposed six current provider definitions and explained the old recognition failure, but did not establish video/manifest transfer. Twenty-one focused desktop tests passed for 1.0.92; that is separate from live server, Android, automatic monitoring and final signed-APK playback tests. Existing successful phone reports below keep their original workflow scope.
+
 ### Dedicated monitoring support
 
 Main download, upload detection, live detection and live recording are separate capabilities. Verify each rule with **Check now** before enabling automation. Preview-only results do not establish a baseline or queue downloads. Failed checks keep the existing baseline, and an unknown live state is not treated as offline. Existing custom rules are not automatically replaced.
 
 For VK Video Live, either link form is accepted. Live checks the root, Uploads tries the saved link with a Records-tab fallback, and **Both** runs the checks separately.
+
+The clean-session setting is per monitoring rule. When enabled, checks and resulting media tasks exclude the normal saved/imported session; detection can still succeed while preparation or saving fails. The new AniWaves/h123 playback fallbacks do not establish support for every corresponding monitoring listing or live workflow.
 
 ## Queue, retries and partial media
 
@@ -422,6 +483,8 @@ Retained data is not proof that a full video was downloaded. Keep it until the s
 
 After a process interruption, review tasks marked **interrupted**. Recording cannot recover time that was never captured. Install updates over the existing app if you want to preserve queued settings/history and recovery files.
 
+The app distinguishes source preparation/transfer failures from local FFmpeg finalization failures. A large file can still contain only MP4 headers/metadata; such a file must not be reported as complete video. Local recovery inspects retained media and logs available stream/finalization information while keeping originals. Recovery can still fail and cannot recreate bytes that were never captured.
+
 ## Monitoring
 
 Monitoring checks channels/profiles/series for **future uploads**, **live streams**, or both. It is separate from downloading one existing post.
@@ -430,8 +493,9 @@ Monitoring checks channels/profiles/series for **future uploads**, **live stream
 2. Enter a name and the channel/profile or series/season URL. Use a specific video URL on Main for a one-off download instead.
 3. Choose the uploads/live mode, action, interval, allowed days, time window, and time zone shown by the rule editor.
 4. Choose a compatible built-in route or a tested custom source. Review [Dedicated monitoring support](#dedicated-monitoring-support).
-5. Save, use **Check now**, and inspect the source status and discovered items.
-6. Test a short automatic task through final saving before relying on a long unattended session.
+5. Review **Do not use saved cookies or website data for this link**. Leave it off when saved authentication is needed; enable it for fresh-session checks.
+6. Save, use **Check now**, and inspect the source status and discovered items.
+7. Test a short automatic task through final saving before relying on a long unattended session.
 
 ### Baseline and schedules
 
@@ -443,6 +507,8 @@ Allow notifications and review **Background / battery settings**. Use **Check no
 
 A failed/blocked check keeps the prior baseline. Unknown is not offline. Pausing a rule stops future checks but does not stop a recording already running; stopping a recording does not by itself disable its rule. Pause the live rule as well if you want that ongoing broadcast to remain stopped.
 
+New rules initially use the device's current time-zone identifier. A device configured for another zone initializes new rules with that zone. Existing rules keep their saved zone; do not assume they follow later travel or device-zone changes automatically. Review the zone shown by the editor, including comic-rule editors that expose an editable zone. These values describe the schedule's zone, not the content website's location.
+
 ### Live discovery versus preparation
 
 A channel can be correctly detected as live while fresh recording preparation still fails. Preparation needs the intended broadcast's usable media, access and audio evidence. Android accepting foreground preparation does not mean recording has begun.
@@ -451,19 +517,33 @@ YouTube preparation prefers a complete audio/video format and can recover an HLS
 
 If preparation fails, inspect its reason and retry status. If Browser Assist works, use **Retry live stream in Browser Assist** where offered. For an already running but stalled recording, use its recovery control first to avoid starting a second task.
 
+### Clean monitoring checks
+
+In **Add monitoring link** or **Edit**, enable **Do not use saved cookies or website data for this link** to save a clean-session policy for that rule. It defaults off for rules without a clean setting. Each clean check excludes imported cookies and the shared browser session. Rendered checks use a fresh isolated profile where required and supported.
+
+Use the normal **Test link / Check now** button after saving the rule. This reviewed patch does not add a separate one-time Check without cookies button. Turn the rule option back off if you want later checks to use the normal saved session.
+
+The clean choice follows related download/recording jobs and clean Browser Assist inspection. The rule shows that clean checks are active; saved-session settings are hidden for that rule while clean mode is on. Account-only sources may fail in clean mode. Signing into one temporary browser is not a persistent login for future clean checks.
+
+Changing one rule's clean option does not delete the normal login or change another rule's saved option. Isolated-profile support and download-engine authentication limits still apply. Check logs for the session policy actually used.
+
 ### Monitoring sign-in and recovery
 
-Use **Browser mode / Saved session settings**, or the equivalent custom-source controls. Open the correct page, sign in yourself, and complete any agreement, age confirmation or verification. Try desktop mode if the mobile page omits the relevant content, then retest the source after changing modes.
+For a rule with clean mode off, use **Browser mode / Saved session settings**, or the equivalent custom-source controls. Open the correct page, sign in yourself, and complete any agreement, age confirmation or verification. Try desktop mode if the mobile page omits the relevant content, then retest the source after changing modes.
 
-Where available, use **Save login & test session reuse**. Unique signed-in account text can help verify reuse; a public page loading alone is insufficient. Saved cookies/local storage can be shared with separate monitoring views, but per-tab storage is not copied and servers can expire sessions. Imported cookie files do not log you into those views. Monitored downloads use a fresh copy of an imported cookie file when available, otherwise they can use the saved in-app browser session. Failed access leaves the discovered item available for retry.
+Where available, use **Save login & test session reuse**. Unique signed-in account text can help verify reuse; a public page loading alone is insufficient. Saved cookies/local storage can be shared with separate monitoring views, but per-tab storage is not copied and servers can expire sessions. Imported cookie files do not log you into those views. With clean mode off, monitored downloads use a fresh copy of an imported cookie file when available, otherwise they can use the saved in-app browser session. Failed access leaves the discovered item available for retry.
 
 The app detects known visible prompts and reports interaction required instead of accepting them for you or marking the channel offline. After handling a prompt, retest reuse and use **Check now**. Automatic browser recovery is bounded; it is not a way around access controls or every website restriction.
+
+With clean mode on, existing imported cookies and shared browser data are excluded. The inspection button opens clean Browser Assist instead of using the normal saved-session path. Turn clean mode off to configure and reuse a persistent sign-in.
 
 ### Monitoring diagnostics
 
 Use **Copy detailed monitoring log** or **Save full detailed monitoring log**. The recent-events display is only part of the retained history. Individual queue task details are useful but can omit the underlying extraction/browser evidence.
 
 Logs can distinguish detection, exact source identity, saved-session reuse, player startup, observed/advertised stream evidence, audio verification, HTTP responses, retry scheduling, foreground service handoff, recording, finalization and saving. Attempt/rule identifiers help connect the stages. A status saying “live” is not a substitute for the recording-start and saved-file result.
+
+New diagnostics can show the rule's clean policy, imported-cookie eligibility, isolated versus shared profile, Google cookie-error detection, HTTP status, WebView network category and temporary-profile cleanup. A report of cookies being present is not proof of a signed-in or accepted session. A failed profile-deletion attempt does not mean the shared profile was cleared. Existing stage/rule logs remain useful alongside the new entries. For 1.0.92 website preparation, also inspect dynamic-map/scoped-control evidence, verified server numbers, selected destination recovery, provider host and main-frame video/iframe counts. These counts do not establish a successful recording or download.
 
 ## Custom monitoring sources
 
@@ -501,6 +581,8 @@ PDFs are **not rebuilt automatically** after comic updates. Review the new order
 The browser session stays out of the way during recording and browser audio output is muted. The recorder follows detected streams rather than recording sound from the phone microphone. Sites may still interrupt a hidden player or reject requests after the device locks.
 
 Record a short sample before a long session. Confirm both the saved video and audio are usable. If the app warns that audio is uncertain, a continued recording may still lack a usable track.
+
+Main's clean-browser checkbox applies to Browser-assisted stream recording as well as assisted downloading. Set it before opening the recording browser. Clean mode changes the starting website session and related authentication policy; it does not change the purpose of Stop & save, Discard or retained recording recovery.
 
 ### Stop, save, and discard
 
@@ -677,7 +759,7 @@ Filenames on the companion-video page are intended to be clickable. A viewer may
 | Monitoring says interaction required | Open its browser, complete the prompt/sign-in, retest saved-session reuse, then Check now |
 | Candidates visible but uploads are not queued | A preview can lack creator-ownership verification; test a supported route or custom source instead of assuming a successful baseline |
 | English language is unverified after processing | Read the warning and check the saved audio; missing language metadata alone does not prove another language |
-| HTTP 403 | Any website or media host can refuse a request. Check that the original page plays. If it requires sign-in, use Browser Assist or import cookies for a supported direct download. Verification, an expired media URL or network restrictions can also cause 403. For a stalled recording, use the offered recovery action. |
+| HTTP 403 | Any website or media host can refuse a request. Check the original page and the active session policy. Authentication, verification, an expired URL, website policy or request differences are possible causes; the status alone does not identify one. Try the appropriate saved session or a clean-session comparison. For a stalled recording, use its offered recovery action. |
 | HTTP 429 | Reduce repeated requests and parallelism, then wait before retrying |
 | Expired URL / HTTP 410 | Reopen Browser Assist and detect a fresh media URL |
 | Playback stops after locking phone | Inspect the stall diagnostics and use recovery; hidden/background playback is site-dependent |
@@ -688,6 +770,16 @@ Filenames on the companion-video page are intended to be clickable. A viewer may
 | Tailspace browse link fails | Check exposed comic links/pagination, or try an individual `/c/...` or artist-post link |
 | PDF link says File not found | Confirm separate file access, or create an embedded PDF and use a viewer supporting attachments |
 | PDF attachment is not visible | Check the viewer's attachment panel or extract/open using a viewer with attachment support |
+| Google says there is a problem with cookie settings | Check the original URL in Chrome, inspect the specific Browser Assist diagnostic and compare a clean session. This differs from a blank sign-in page. |
+| Works in Chrome but not Browser Assist | Compare normal and clean embedded sessions and note WebView version. Different browser behavior alone does not prove an IP block or a bad cookie file. |
+| Clean browser unavailable | Update Android System WebView or knowingly turn clean mode off. Unsupported isolation must not silently reuse saved data. |
+| DNS lookup failed | Inspect the failing preparation/network stage. Cookies do not repair hostname lookup; network/provider availability still needs checking. |
+| Selected server not mapped | On compatible h123-family pages, 1.0.92 can try current configuration and selected rendered controls. If it still cannot verify the destination, choose another deliberately or use Browser Assist. A visible server can lack a compatible automatic resolver. |
+| h123 page loads but no dedicated handler is selected | Inspect which recognition requirement is missing. Version 1.0.92 removes the mandatory old provider address, but content identity and compatible configuration/controls are still required. Save the detailed log and current page evidence. |
+| Download reached local finalization and failed | Keep retained files and use the offered local/partial recovery actions. Include FFmpeg finalization diagnostics; do not report the result as a complete download. |
+| MP4 contains only headers/metadata | No usable media payload was verified. File size or an .mp4 extension alone does not establish success. |
+| Clean monitoring cannot access account-only content | Turn clean mode off for that rule and configure an authorized saved session, then Check now. |
+| Considering Clear storage/data | This is a full app reset, unlike Clear cache or the optional isolated browser. Finish tasks and back up needed settings/files first. |
 
 A validated network or held wake lock does not prove a stream session is accepted. A 403 alone does not prove that credentials are required or that locking the phone caused the rejection, and an ended broadcast cannot be recovered by refreshing.
 
@@ -695,16 +787,18 @@ A validated network or held wake lock does not prove a stream session is accepte
 
 Provide:
 
-- App version and Android version.
-- The feature used and steps/buttons that led to the issue.
+- App version, Android version and Android System WebView version for browser problems.
+- The feature used and steps/buttons that led to the issue. State whether Main clean Browser Assist or the monitoring rule's clean option was enabled.
 - Whether it works on another network, without a VPN, or with the screen on, if you tested that.
 - The error message and **Copy diagnostic log** or **Copy collection log** output.
 - For monitoring, the mode (uploads/live/both), built-in versus custom source, interval/window/time zone, individual task details, and **Save full detailed monitoring log** output. Include whether the same broadcast works in Browser Assist.
 - For display issues, the theme/orientation, screen, and whether you were rotating, typing, scrolling or opening a dialog.
-- For dedicated website handlers, the selected server, audio/language group, and whether Automatic or an explicit choice was used.
+- For dedicated website handlers, the selected server, audio/language group, whether Automatic or an explicit choice was used, and the failing stage/provider host from sanitized diagnostics.
 - For recordings, relevant HTTP event/timing files and whether the saved file has video, audio, and correct timing.
 - For PDF problems, the PDF viewer and whether videos were linked or embedded.
 
 Logs can include request/status history, stream renewal attempts, browser visibility, device lock state, gaps, and alignment outcomes. Inspect them before sharing; redaction is not a reason to publish account secrets or private media links.
 
 Do not publish cookie files, API keys, signing keys, passwords, or private recordings in an issue. Describe an issue without uploading the media when it is not appropriate to share.
+
+If comparing Chrome and the embedded browser, state the sign-in state of each and whether any cache/data reset changed the result. A desktop network/HTML capture is optional evidence, not a built-in Android capture feature. Review it privately: unlike sanitized app summaries, HAR files and raw captures can include cookies, authorization headers, signed URLs and page content.

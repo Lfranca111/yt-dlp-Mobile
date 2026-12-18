@@ -7,7 +7,7 @@ import java.net.URI
 import java.util.UUID
 
 internal object AppRecoverySettings {
-    private val ruleFields=listOf("name","url","mode","automatic","interval","zone","start","end","days","customSource")
+    private val ruleFields=listOf("name","url","mode","automatic","interval","zone","start","end","days","customSource","cleanSession")
     private fun safeUrl(s: String) {
         val u=URI(s);require(u.scheme in setOf("http","https") && !u.host.isNullOrBlank() && u.userInfo==null && u.fragment==null) { "Recovery supports ordinary website URLs only" }
         require(!Regex("(?i)(token|cookie|password|auth|api.?key|signature)=").containsMatchIn(u.rawQuery.orEmpty())) { "Remove credential or signed parameters from source URLs before exporting" }
@@ -37,7 +37,7 @@ internal object AppRecoverySettings {
             val start=r.optInt("start",-1);val end=r.optInt("end",-1);require(start in -1..1439 && end in -1..1439)
             val days=r.getJSONArray("days");val daySet=(0 until days.length()).map { days.getInt(it).also { d -> require(d in 1..7) } }.toSet();require(daySet.isNotEmpty())
             val source=r.optString("customSource");require(source.isBlank() || ids.containsKey(source)) { "Missing custom source template" }
-            MonitoringRule(id=UUID.randomUUID().toString(),name=name,url=url,mode=mode,automatic=r.optBoolean("automatic"),interval=interval,enabled=false,zone=zone,start=start,end=end,days=daySet,customSource=ids[source].orEmpty(),status="Imported disabled; review settings and establish a fresh baseline")
+            MonitoringRule(id=UUID.randomUUID().toString(),name=name,url=url,mode=mode,automatic=r.optBoolean("automatic"),interval=interval,enabled=false,zone=zone,start=start,end=end,days=daySet,customSource=ids[source].orEmpty(),cleanSession=r.optBoolean("cleanSession",false),status="Imported disabled; review settings and establish a fresh baseline")
         }
         return Plan(theme,orientation,sources,rules)
     }

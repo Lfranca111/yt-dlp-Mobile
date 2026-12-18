@@ -19,9 +19,10 @@ import java.util.concurrent.locks.ReentrantLock
 internal object WebsiteRecognitionRenderer {
     private val gate=ReentrantLock()
     @SuppressLint("SetJavaScriptEnabled")
-    fun render(c: Context,url: String,cookie: String,agent: String,stopped: ()->Boolean,log: (String)->Unit,observe: (PageRedirectPolicy.Response)->Boolean={false}): PageRedirectPolicy.Response {
+    fun render(c: Context,url: String,cookie: String,agent: String,stopped: ()->Boolean,log: (String)->Unit,probeCommand: String?=null,observe: (PageRedirectPolicy.Response)->Boolean={false}): PageRedirectPolicy.Response {
         check(Looper.myLooper()!=Looper.getMainLooper())
         if(!gate.tryLock(2,TimeUnit.SECONDS)) throw PageInspectionIncomplete("another website inspection is finishing")
+        val isolated=CleanWebsiteSession.enabled();val profile=CleanWebsiteSession.Profile(c,isolated)
         val main=Handler(Looper.getMainLooper());val view=AtomicReference<WebView?>();val failure=AtomicReference<String?>()
         var lastState="no DOM snapshot received"
         val ended=java.util.concurrent.atomic.AtomicBoolean(false);val deadline=SystemClock.elapsedRealtime()+35000
@@ -36,9 +37,9 @@ internal object WebsiteRecognitionRenderer {
         try {
             log("page inspection render started; limit=35s; independent recognition WebView; no Activity launched")
             ui {
-                val w=WebView(c.applicationContext);view.set(w)
+                val w=WebView(c.applicationContext);view.set(w);profile.attach(w)
                 w.settings.apply { javaScriptEnabled=true;domStorageEnabled=true;mediaPlaybackRequiresUserGesture=true;allowFileAccess=false;allowContentAccess=false;javaScriptCanOpenWindowsAutomatically=false;setSupportMultipleWindows(true);if(agent.isNotBlank()) userAgentString=agent }
-                val manager=CookieManager.getInstance();manager.setAcceptCookie(true);manager.setAcceptThirdPartyCookies(w,true)
+                val manager=profile.cookies;manager.setAcceptCookie(true);manager.setAcceptThirdPartyCookies(w,true)
                 cookie.split(';').map(String::trim).filter { it.contains('=') }.forEach { manager.setCookie(url,"$it; Path=/; Secure") }
                 w.webChromeClient=object: WebChromeClient() {
                     override fun onCreateWindow(v: WebView?,dialog: Boolean,gesture: Boolean,result: android.os.Message?)=false
@@ -69,7 +70,13 @@ internal object WebsiteRecognitionRenderer {
             val readiness=WebsiteRenderReadiness()
             while(true) {
                 active();failure.get()?.let { if(it.startsWith("rendered page navigated")) throw PageRedirectPolicy.Blocked(it) else throw PageInspectionIncomplete(it) }
-                val pending=ui { CompletableFuture<String>().also { result -> view.get()!!.evaluateJavascript(SNAPSHOT) { result.complete(it) } } }
+                val pending=ui {
+                    CompletableFuture<String>().also { result ->
+                        val w=view.get()!!
+                        if(probeCommand!=null) w.evaluateJavascript(probeCommand) { w.evaluateJavascript(SNAPSHOT) { result.complete(it) } }
+                        else w.evaluateJavascript(SNAPSHOT) { result.complete(it) }
+                    }
+                }
                 var raw: String?=null
                 while(raw==null) { active();try { raw=pending.get(100,TimeUnit.MILLISECONDS) } catch(_: TimeoutException) {} }
                 val decoded=JSONTokener(raw).nextValue() as? String
@@ -79,13 +86,13 @@ internal object WebsiteRecognitionRenderer {
                     val actual=data.optString("url");val same=PageRedirectPolicy.renderTargetMatches(url,actual)
                     if(actual!="about:blank" && !same) throw PageRedirectPolicy.Blocked("rendered page left the intended page path or changed a selected playback option")
                     val html=data.optString("html")
-                    val state="document=${data.optString("ready")}; primaryPending=${data.optInt("pendingCount")}; ignoredPeripheralPending=${data.optInt("ignoredCount")}; contentIdentityPresent=${data.optString("identity").isNotBlank()}; headingPresent=${data.optBoolean("headingPresent")}; playerPresent=${data.optBoolean("playerPresent")}; challenge=${WebsitePageFingerprint.challenge(html)}"
+                    val state="document=${data.optString("ready")}; primaryPending=${data.optInt("pendingCount")}; ignoredPeripheralPending=${data.optInt("ignoredCount")}; contentIdentityPresent=${data.optString("identity").isNotBlank()}; headingPresent=${data.optBoolean("headingPresent")}; playerPresent=${data.optBoolean("playerPresent")}; challenge=${WebsitePageFingerprint.challenge(html)}; frames=${data.optInt("frameCount")}; scripts=${data.optInt("scriptCount")}; completedResources=${data.optInt("resourceCount")}; resourceTimingAvailable=${data.optBoolean("resourceTimingAvailable")}"
                     if(state!=lastState) { lastState=state;log("page inspection loading state; $state") }
                     if(same && observe(PageRedirectPolicy.Response(200,html=html,contentType="text/html",rendered=true))) {
                         log("page inspection render interrupted; confident handler evidence collected; action=handler handoff")
                         return PageRedirectPolicy.Response(200,html=html,contentType="text/html",rendered=true)
                     }
-                    if(same && readiness.accept(data.optString("ready"),data.optBoolean("pending") || WebsitePageFingerprint.loading(html) || WebsitePageFingerprint.challenge(html),data.optString("identity"))) {
+                    if(probeCommand==null && same && readiness.accept(data.optString("ready"),data.optBoolean("pending") || WebsitePageFingerprint.loading(html) || WebsitePageFingerprint.challenge(html),data.optString("identity"))) {
                         log("page inspection render complete; DOM parsed; primary content stable=3 samples; bounded whole DOM inspected; ads/analytics not readiness gates")
                         return PageRedirectPolicy.Response(200,html=html,contentType="text/html",rendered=true)
                     }
@@ -93,7 +100,7 @@ internal object WebsiteRecognitionRenderer {
                 Thread.sleep(750)
             }
         } finally {
-            ended.set(true);main.post { view.getAndSet(null)?.let { w -> runCatching { CookieManager.getInstance().flush();w.stopLoading();w.onPause();w.removeAllViews();w.destroy() } } }
+            ended.set(true);main.post { view.getAndSet(null)?.let { w -> runCatching { profile.cookies.flush();w.stopLoading();w.onPause();w.removeAllViews();w.destroy();profile.close() } } }
             gate.unlock();log("page inspection render cleanup; recognition view only; Browser Assist unchanged")
         }
     }
@@ -110,6 +117,8 @@ internal object WebsiteRecognitionRenderer {
         var frame=main&&main.querySelector('iframe[src*=\"/embed/\"],iframe[src*=\"moviesapi\"],iframe[src*=\"wcostream\"],#player iframe');var frames=frame?frame.src.split('?')[0].split('#')[0]:'';
         var ids=Array.from(document.querySelectorAll('.layout-page-watchtv[data-id],[data-video-id],[data-content-id],meta[property="og:video"]')).slice(0,30).map(function(e){return e.getAttribute('data-id')||e.getAttribute('data-video-id')||e.getAttribute('data-content-id')||e.content||''}).join('|');
         var identity=text+'|'+frames+'|'+ids;if(!text&&!frames&&!ids&&main)identity=(main.innerText||'').slice(0,10000).replace(/\s+/g,' ').trim();
-        return JSON.stringify({url:location.href,ready:document.readyState,pending:busy,pendingCount:blockers.length,ignoredCount:visiblePending.length-blockers.length,headingPresent:!!h,playerPresent:!!frame,identity:identity==='||'?'':identity,html:html});})()
+        var resourceCount=0,resourceTimingAvailable=false;
+        try { if(window.performance&&typeof performance.getEntriesByType==='function'){resourceCount=performance.getEntriesByType('resource').length;resourceTimingAvailable=true;} } catch(e){}
+        return JSON.stringify({frameCount:document.querySelectorAll('iframe').length,scriptCount:document.scripts.length,resourceCount:resourceCount,resourceTimingAvailable:resourceTimingAvailable,url:location.href,ready:document.readyState,pending:busy,pendingCount:blockers.length,ignoredCount:visiblePending.length-blockers.length,headingPresent:!!h,playerPresent:!!frame,identity:identity==='||'?'':identity,html:html});})()
     """.trimIndent()
 }

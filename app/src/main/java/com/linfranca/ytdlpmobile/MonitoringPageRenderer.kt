@@ -25,6 +25,8 @@ internal object MonitoringPageRenderer {
     fun render(c: Context,j: JSONObject,stopped: ()->Boolean,livePlayback: Boolean=false,followSelector: String?=null,validation: ((Snapshot)->List<String>)?=null): Snapshot {
         check(Looper.myLooper()!=Looper.getMainLooper()) { "Rendering must be requested from a worker thread" }
         if(!gate.tryLock(5,TimeUnit.SECONDS)) throw MonitoringRenderDeferred("Another monitoring browser check is finishing; will retry on schedule")
+        val isolated=CleanWebsiteSession.enabled()
+        val profile=CleanWebsiteSession.Profile(c,isolated)
         val main=Handler(Looper.getMainLooper())
         val view=AtomicReference<WebView?>();val failure=AtomicReference<Throwable?>();val canceled=java.util.concurrent.atomic.AtomicBoolean(false)
         val deadline=SystemClock.elapsedRealtime()+45000
@@ -50,10 +52,10 @@ internal object MonitoringPageRenderer {
         try {
             MonitoringAccess.observe(c,j.getString("url"),"browser-before-load",j.optString("browserMode","mobile"))
             MonitoringSession.flush(c,"before monitoring browser load")
-            trace.event("load","sharedProfile=true; livePlayback=$livePlayback; roomStatusProbe=${roomScript.isNotBlank()}; noActivity=true")
+            trace.event("load","sharedProfile=${!isolated}; cleanSession=$isolated; livePlayback=$livePlayback; roomStatusProbe=${roomScript.isNotBlank()}; noActivity=true")
             MonitoringStore.log(c,"custom browser render started; source=${j.getString("id")}; limit=45s; separate monitoring WebView; no Activity launched")
             ui {
-                val w=WebView(c.applicationContext);view.set(w)
+                val w=WebView(c.applicationContext);view.set(w);profile.attach(w)
                 w.settings.apply {
                     javaScriptEnabled=true;domStorageEnabled=true;mediaPlaybackRequiresUserGesture=!livePlayback
                     allowFileAccess=false;allowContentAccess=false;javaScriptCanOpenWindowsAutomatically=false;setSupportMultipleWindows(true)
@@ -65,8 +67,8 @@ internal object MonitoringPageRenderer {
                         return false
                     }
                 }
-                CookieManager.getInstance().setAcceptCookie(true)
-                CookieManager.getInstance().setAcceptThirdPartyCookies(w,true)
+                profile.cookies.setAcceptCookie(true)
+                profile.cookies.setAcceptThirdPartyCookies(w,true)
                 MonitoringSession.apply(w,j.optString("browserMode","mobile"))
                 MonitoringDiscoveryScripts.install(c,w,j.getString("url"),j)
                 w.webViewClient=object: WebViewClient() {
@@ -76,8 +78,8 @@ internal object MonitoringPageRenderer {
                         trace.event("page-started","livePlayback=$livePlayback; observationsReset=true; URL values omitted")
                     }
                     override fun onPageFinished(v: WebView?,url: String?) {
-                        MonitoringSession.flush(c,"monitoring page finished")
-                        trace.event("page-finished","livePlayback=$livePlayback; sharedProfile=true; URL values omitted")
+                        if(!isolated) MonitoringSession.flush(c,"monitoring page finished")
+                        trace.event("page-finished","livePlayback=$livePlayback; sharedProfile=${!isolated}; cleanSession=$isolated; URL values omitted")
                         if(roomScript.isNotBlank()) v?.evaluateJavascript("(function(){if(!( "+interactionScript+" )){"+roomScript+"}})()",null)
                         v?.evaluateJavascript(MonitoringDiscoveryScripts.script(c)+";window.__channelLearning&&window.__channelLearning.configure("+j.toString()+")",null)
                     }
@@ -86,7 +88,7 @@ internal object MonitoringPageRenderer {
                         if(livePlayback) {
                             if(r!=null && MediaUrlClassifier.isContinuousManifest(r.url.toString())) {
                                 val headers=r.requestHeaders.filterKeys { it.lowercase() in setOf("user-agent","referer","origin","accept","accept-language","cookie") }
-                                media[r.url.toString()]=Captured(r.url.toString(),headers,System.currentTimeMillis())
+                                media[r.url.toString()]=Captured(r.url.toString(),if(isolated && headers.keys.none { it.equals("cookie",true) }) headers+mapOf("cookie" to profile.cookies.getCookie(r.url.toString()).orEmpty()) else headers,System.currentTimeMillis())
                             }
                             return null
                         }
@@ -95,12 +97,16 @@ internal object MonitoringPageRenderer {
                         return null
                     }
                     override fun onReceivedError(v: WebView?,r: WebResourceRequest?,e: WebResourceError?) {
-                        if(r?.isForMainFrame==true) failure.set(MonitoringRenderDeferred("Browser channel request failed; code=${e?.errorCode}"))
+                        if(r?.isForMainFrame==true) {
+                            val warning=CleanWebsiteSession.networkWarning(e?.errorCode ?: 0)
+                            trace.event("main-network","code=${e?.errorCode}; host=${r.url.host}; cleanSession=$isolated; $warning")
+                            failure.set(MonitoringRenderDeferred(warning))
+                        }
                     }
                     override fun onReceivedHttpError(v: WebView?,r: WebResourceRequest?,response: WebResourceResponse?) {
                         if(r?.isForMainFrame==true) {
                             val status=response?.statusCode ?: 0
-                            trace.event("main-http","status=$status; mainFrame=true")
+                            trace.event("main-http","status=$status; mainFrame=true; cleanSession=$isolated; "+CleanWebsiteSession.httpWarning(status,isolated))
                             failure.set(if(status in setOf(401,403)) BrowserCheckRequired("Channel browser returned HTTP $status; sign in or verify using Open browser to check")
                                 else MonitoringRenderDeferred("Browser channel returned HTTP $status; will retry on schedule"))
                         }
@@ -234,10 +240,10 @@ internal object MonitoringPageRenderer {
             trace.failure("render",e)
             throw e
         } finally {
-            trace.event("cleanup","temporaryViewOnly=true; sharedSessionRetained=true")
+            trace.event("cleanup","temporaryViewOnly=true; sharedSessionRetained=true; cleanSession=$isolated")
             canceled.set(true)
             // Never clear cookies/storage, or call pauseTimers/resumeTimers (those affect other WebViews).
-            main.post { view.getAndSet(null)?.let { w -> runCatching { MonitoringSession.flush(c,"temporary monitoring view cleanup");w.stopLoading();w.onPause();w.removeAllViews();w.destroy() } } }
+            main.post { view.getAndSet(null)?.let { w -> runCatching { if(!isolated) MonitoringSession.flush(c,"temporary monitoring view cleanup");w.stopLoading();w.onPause();w.removeAllViews();w.destroy() };profile.close() } }
             gate.unlock()
             MonitoringStore.log(c,"custom browser cleanup requested; source=${j.getString("id")}; monitoring view only; shared session retained")
         }

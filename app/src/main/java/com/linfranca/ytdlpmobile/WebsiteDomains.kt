@@ -10,12 +10,13 @@ internal object WebsiteDomains {
     fun host(value: String)=value.lowercase().removePrefix("www.").removePrefix("m.")
     fun site(raw: String): String?=runCatching {
         val h=host(URI(raw).host ?: return null)
-        when(h) { "aniwaves.ru"->"AniWaves";"h123movies.com"->"h123movies";"wcostream.tv"->"WCOStream";else->aliases[h] }
+        when(h) { "aniwaves.ru","aniwaves.pro"->"AniWaves";"h123movies.com"->"h123movies";"wcostream.tv"->"WCOStream";else->aliases[h] }
     }.getOrNull()
     @Synchronized fun recognize(raw: String,handler: String) {
         require(handler in setOf("AniWaves","h123movies","WCOStream"))
         val root=when(handler) { "AniWaves"->"https://aniwaves.ru/";"h123movies"->"https://h123movies.com/";else->"https://wcostream.tv/" }
         require(site(raw)==null || site(raw)==handler) { "Page fingerprint conflicts with the known dedicated handler" }
+        if(handler=="AniWaves" && host(URI(raw).host)=="aniwaves.pro") return
         aliases[host(URI(raw).host)]=handler;remember(root,raw)
     }
     @Synchronized fun remember(original: String,target: String) {

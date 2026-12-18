@@ -13,6 +13,9 @@ internal object PartialMediaRecovery {
     data class Media(val seconds: Double,val video: Int,val audio: Int)
     data class Output(val file: File,val media: Media,val missing: Int)
     fun validate(file: File,audioOnly: Boolean=false): Media {
+        check(!CompletedMediaValidator.isEmptyIsoMedia(file)) {
+            "Retained MP4 contains only metadata and no media payload; original files kept"
+        }
         val extractor=MediaExtractor()
         try {
             extractor.setDataSource(file.absolutePath)

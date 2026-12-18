@@ -422,6 +422,7 @@ internal class MonitoringRecordingEngine(owner: MediaTaskService, taskId: String
                             .addOption("--retries", 10)
                             .addOption("--fragment-retries", 10)
                             .addOption("-o", output.absolutePath)
+                        if(intent.getBooleanExtra(CleanWebsiteSession.EXTRA,false)) request.addOption("--ignore-config").addOption("--no-cache-dir")
                         if (customPlaylist) {
                             customExtractorAttempt = true
                             val pageHost = android.net.Uri.parse(extractorUrl).host.orEmpty().lowercase(Locale.ROOT)
@@ -512,6 +513,7 @@ internal class MonitoringRecordingEngine(owner: MediaTaskService, taskId: String
                     val page=taskState.recordingPageUrl
                     val expected=YouTubeLivePolicy.videoId(page) ?: throw failure
                     fun canceled()=stopWasRequested || !TransferQueue.owns(this,transferId,transferLease)
+                    val previousClean=CleanWebsiteSession.enter(intent.getBooleanExtra(CleanWebsiteSession.EXTRA,false))
                     val fresh=try {
                         MonitoringBuiltinBrowser.verify(this,MonitoringItem(expected,"https://www.youtube.com/watch?v=$expected"),
                             intent.getStringExtra(EXTRA_STARTUP_BROWSER_MODE) ?: MonitoringSession.mode(this,page),
@@ -519,7 +521,7 @@ internal class MonitoringRecordingEngine(owner: MediaTaskService, taskId: String
                     } catch (e: Exception) {
                         recordSafeEvent("Startup playback refresh did not verify the broadcast; error type=${e.javaClass.simpleName}")
                         throw failure
-                    }
+                    } finally { CleanWebsiteSession.restore(previousClean) }
                     if(canceled()) throw failure
                     check(YouTubeLivePolicy.videoId(fresh.live?.url.orEmpty())==expected &&
                         YouTubeLivePolicy.manifest(fresh.video) && (fresh.audio.isBlank() || YouTubeLivePolicy.manifest(fresh.audio))) {
@@ -527,7 +529,7 @@ internal class MonitoringRecordingEngine(owner: MediaTaskService, taskId: String
                     }
                     fun header(values: Map<String,String>,name: String)=values.entries.firstOrNull { it.key.equals(name,true) }?.value.orEmpty()
                     fun cookie(address: String,values: Map<String,String>)=header(values,"cookie").ifBlank {
-                        if(address.isBlank()) "" else android.webkit.CookieManager.getInstance().getCookie(address).orEmpty()
+                        if(address.isBlank() || intent.getBooleanExtra(CleanWebsiteSession.EXTRA,false)) "" else CleanWebsiteSession.cookies(address).orEmpty()
                     }
                     taskState.recordingVideoUrl=fresh.video
                     taskState.recordingAudioUrl=fresh.audio
@@ -548,7 +550,7 @@ internal class MonitoringRecordingEngine(owner: MediaTaskService, taskId: String
                         completionMonitor?.close();completionMonitor=null
                         retryStartupLog=detailedLogFile
                         val watchPage="https://www.youtube.com/watch?v=$expected"
-                        val watchCookies=runCatching { android.webkit.CookieManager.getInstance().getCookie(watchPage).orEmpty() }
+                        val watchCookies=runCatching { if(intent.getBooleanExtra(CleanWebsiteSession.EXTRA,false)) "" else CleanWebsiteSession.cookies(watchPage).orEmpty() }
                             .getOrDefault("").ifBlank { pageCookies.takeIf { WebpageAccessDiagnostic.sameOrigin(page,watchPage) }.orEmpty() }
                         if (canceled()) throw retry
                         taskState.recordingVideoUrl=watchPage

@@ -140,7 +140,7 @@ internal object CustomLiveResolver {
         val headers=captured.headers.entries.filter { it.key.lowercase() !in setOf("cookie","authorization","host","range") }.associate { it.key.lowercase() to it.value }.toMutableMap()
         headers["user-agent"]=headers.entries.find { it.key.equals("user-agent",true) }?.value ?: MonitoringSession.agent(j.optString("browserMode","mobile"),"Mozilla/5.0")
         headers.putIfAbsent("referer",page)
-        val cookie=CookieManager.getInstance().getCookie(url).orEmpty().ifBlank { if(sameOrigin) captured.headers.entries.find { it.key.equals("cookie",true) }?.value.orEmpty() else "" }
+        val cookie=CleanWebsiteSession.cookies(url).orEmpty().ifBlank { if(sameOrigin) captured.headers.entries.find { it.key.equals("cookie",true) }?.value.orEmpty() else "" }
         if(cookie.isNotBlank()) headers["cookie"]=cookie
         return headers
     }

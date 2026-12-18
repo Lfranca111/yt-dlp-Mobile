@@ -42,7 +42,8 @@ internal object MonitoringSession {
         }
     }
     fun flush(c: Context,reason: String) {
-        runCatching { CookieManager.getInstance().flush() }
+        if(CleanWebsiteSession.enabled()) { MonitoringStore.log(c,"shared browser session flush skipped; clean check; $reason");return }
+        runCatching { CleanWebsiteSession.flush() }
             .onSuccess { MonitoringStore.log(c,"browser session flushed; $reason; shared profile retained; values omitted") }
             .onFailure { MonitoringStore.log(c,"browser session flush failed; ${it.javaClass.simpleName}; retry when browser is available") }
     }

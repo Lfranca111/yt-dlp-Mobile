@@ -15,6 +15,8 @@ final class MonitoringFailure {
         if(s.contains("canceledexception") || s.contains("cancelled") || s.contains("canceled") || s.contains("interrupted")) return "canceled";
         if(s.contains("no address associated") || s.contains("name or service not known") || s.contains("unknownhost") || s.contains("name resolution") || s.contains("getaddrinfo")) return "dns";
         if(!s.contains("monitoringrenderdeferred") && (s.contains("timed out") || s.contains("timeout") || s.contains("network is unreachable") || s.contains("connection reset") || s.contains("connection refused"))) return "network";
+        if(s.contains("clean browser unavailable") || s.contains("isolated profiles")) return "cleanbrowser";
+        if(s.contains("authcheck") || s.contains("confirm you’re not a bot") || s.contains("confirm you're not a bot")) return "authentication";
         if(s.contains("unable to recognize tab") || s.contains("unsupported url") || s.contains("unable to extract")) return "recognition";
         if(s.contains("sign in") || s.contains("login required") || s.contains("authentication") || s.contains("cookies are no longer valid")) return "authentication";
         if(s.contains("browsercheckrequired")) return "interaction";
@@ -34,7 +36,8 @@ final class MonitoringFailure {
             case "dns" -> "DNS lookup failed. Check the connection, VPN or private DNS and retry. Existing baseline retained.";
             case "network" -> "Network request failed or timed out. Retry when connected. Existing baseline retained.";
             case "recognition" -> "The extractor could not recognize this page. Update yt-dlp and check the channel/profile link. Existing baseline retained.";
-            case "authentication" -> "Website access needs sign-in or cookies. Inspect the channel and retry; existing baseline retained.";
+            case "cleanbrowser" -> "Clean browser unavailable. Update Android System WebView or disable clean mode for this link. Shared session was not substituted.";
+            case "authentication" -> "Extractor/site reported an authentication or verification problem. Saved session data, extractor/client behavior or network may contribute; exact cause unconfirmed. Try a clean check if normal Chrome works. Existing baseline retained.";
             default -> "Website/extractor check failed. Review the detailed monitoring log; existing baseline retained.";
         };
     }

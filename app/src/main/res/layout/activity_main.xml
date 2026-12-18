@@ -145,6 +145,16 @@
                 android:text="en.*" />
         </com.google.android.material.textfield.TextInputLayout>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/subtitleLanguagePresetButton"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:enabled="false"
+            android:text="@string/subtitle_language_presets"
+            android:textAllCaps="false" />
+
         <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -209,6 +219,13 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="Browser-assisted stream recording" />
+
+        <CheckBox
+            android:id="@+id/cleanBrowserAssist"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Use clean browser session (download &amp; recording)" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/reopenStalledStreamButton"

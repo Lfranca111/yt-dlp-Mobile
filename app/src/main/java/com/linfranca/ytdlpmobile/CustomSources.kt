@@ -162,6 +162,7 @@ internal object CustomSources {
     fun fetch(c: Context,j: JSONObject,stopped: ()->Boolean): String {
         check(!stopped()) { "Check canceled" }
         val url=j.getString("url");val conn=URL(url).openConnection() as HttpURLConnection
+                if(CleanWebsiteSession.enabled()) conn.useCaches=false
         conn.connectTimeout=15000;conn.readTimeout=15000;conn.instanceFollowRedirects=false
         conn.setRequestProperty("User-Agent",MonitoringSession.requestAgent(c,j.optString("browserMode","mobile")))
         MonitoringAccess.observe(c,url,"custom-http",j.optString("browserMode","mobile"))
@@ -170,9 +171,9 @@ internal object CustomSources {
             val status=conn.responseCode
             // Only accept cookies from this exact HTTPS origin; redirects are never followed here.
             conn.headerFields.entries.filter { it.key?.equals("Set-Cookie",true)==true }.flatMap { it.value.orEmpty() }
-                .forEach { CookieManager.getInstance().setCookie(url,it) }
+                .forEach { CleanWebsiteSession.accept(url,it) }
             MonitoringSession.flush(c,"direct monitoring response")
-            MonitoringStore.log(c,"custom source HTTP; source=${j.getString("id")}; status=$status; type=${conn.contentType}; browserCookies=${!CookieManager.getInstance().getCookie(url).isNullOrBlank()}")
+            MonitoringStore.log(c,"custom source HTTP; source=${j.getString("id")}; status=$status; type=${conn.contentType}; browserCookies=${!CleanWebsiteSession.cookies(url).isNullOrBlank()}")
             if(status in setOf(401,403)) {
                 val prefix=conn.errorStream?.use { it.readBytesBounded(8192).toString(Charsets.UTF_8) }.orEmpty()
                 MonitoringInteractionPolicy.responseKind(url,prefix,status)?.let { throw BrowserCheckRequired(MonitoringInteractionPolicy.message(it)) }

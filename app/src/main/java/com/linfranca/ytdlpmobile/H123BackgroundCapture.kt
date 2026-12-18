@@ -22,6 +22,7 @@ internal object H123BackgroundCapture {
     fun capture(c: Context,info: JSONObject,cookieLines: List<String>,stopped: ()->Boolean,log: (String)->Unit): Capture {
         check(Looper.myLooper()!=Looper.getMainLooper())
         check(WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) { "Background player features unavailable" }
+        val isolated=CleanWebsiteSession.enabled();val profile=CleanWebsiteSession.Profile(c,isolated)
         val handler=Handler(Looper.getMainLooper());val web=AtomicReference<WebView?>();val failure=AtomicReference<String?>()
         val requests=ConcurrentHashMap<String,Map<String,String>>();val authorized=ConcurrentHashMap.newKeySet<String>()
         val deadline=SystemClock.elapsedRealtime()+15000;val closed=java.util.concurrent.atomic.AtomicBoolean(false)
@@ -38,9 +39,9 @@ internal object H123BackgroundCapture {
         try {
             log("h123 background trial capture started; limit=15s; exact selected backend server enforced; no Activity launched; no CAPTCHA interaction")
             ui {
-                val w=WebView(c.applicationContext);web.set(w)
+                val w=WebView(c.applicationContext);web.set(w);profile.attach(w)
                 w.settings.apply { javaScriptEnabled=true;domStorageEnabled=true;mediaPlaybackRequiresUserGesture=false;allowFileAccess=false;allowContentAccess=false;setSupportMultipleWindows(true);if(agent.isNotBlank()) userAgentString=agent }
-                val cookies=CookieManager.getInstance();cookies.setAcceptThirdPartyCookies(w,true)
+                val cookies=profile.cookies;cookies.setAcceptThirdPartyCookies(w,true)
                 WebsiteHandlerBridge.cookieHeader(cookieLines,page).split(';').map(String::trim).filter { it.contains('=') }.forEach { cookies.setCookie(page,"$it; Path=/; Secure") }
                 w.webChromeClient=object: WebChromeClient() {
                     override fun onCreateWindow(v: WebView?,dialog: Boolean,gesture: Boolean,message: android.os.Message?)=false
@@ -81,7 +82,7 @@ internal object H123BackgroundCapture {
                 Thread.sleep(100)
             }
         } finally {
-            closed.set(true);handler.post { web.getAndSet(null)?.let { w -> runCatching { WebViewCompat.removeWebMessageListener(w,"H123Trial");w.stopLoading();w.onPause();w.removeAllViews();w.destroy();CookieManager.getInstance().flush() } } }
+            closed.set(true);handler.post { web.getAndSet(null)?.let { w -> runCatching { WebViewCompat.removeWebMessageListener(w,"H123Trial");w.stopLoading();w.onPause();w.removeAllViews();w.destroy();if(!isolated) profile.cookies.flush();profile.close() } } }
             gate.unlock()
         }
     }

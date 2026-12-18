@@ -40,6 +40,7 @@ internal class WebsiteDownloadFailure(private val site: String?,private val brow
                 Regex("(?i)HTTP(?:\\s+Error)?\\s*[:=]?\\s*5[0-9]{2}\\b").containsMatchIn(combined) -> Reason("server","The website returned a server error (HTTP 5xx)")
                 causes.any { it is java.net.SocketTimeoutException } || Regex("(?i)timed?\\s*out|timeout").containsMatchIn(combined) -> Reason("timeout","The website request timed out")
                 causes.any { it is java.net.UnknownHostException } || combined.contains("No address associated with hostname",true) -> Reason("dns","The website host could not be resolved")
+                combined.contains("Selected website server unavailable",true) -> Reason("unmapped-server","The selected website server was not in the verified provider map; no server was substituted")
                 combined.contains("Player source not available",true) -> Reason("unavailable","The selected server did not report available playback")
                 combined.contains("No playable source",true) -> Reason("media-list","The server response did not include a playable media entry")
                 combined.contains("different title identity",true) -> Reason("identity","The server returned a different title identity; it was not downloaded")

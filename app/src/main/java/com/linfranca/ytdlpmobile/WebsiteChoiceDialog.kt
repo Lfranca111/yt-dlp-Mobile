@@ -8,8 +8,8 @@ internal object WebsiteChoiceDialog {
         val site=WebsiteSourceResolver.site(url)
         if(site=="AniWaves") { ani(activity,url,done);return }
         val old=PlaybackChoice.get(activity,url)
-        fun server(audio: String) {
-            val servers=arrayOf("Automatic / first available","Server 1","Server 2","Server 3","Server 4","Server 5","Server 6")
+        fun server(audio: String,numbers: List<Int> = (1..6).toList()) {
+            val servers=arrayOf("Automatic / first available",*numbers.map { "Server $it" }.toTypedArray())
             var selected=servers.indexOfFirst { it.equals(old.server,true) }.coerceAtLeast(0)
             AlertDialog.Builder(activity).setTitle("$site playback server")
                 .setSingleChoiceItems(servers,selected) { _,i->selected=i }
@@ -23,7 +23,32 @@ internal object WebsiteChoiceDialog {
             var audio=if(old.audio=="en") 1 else 0
             AlertDialog.Builder(activity).setTitle("h123movies audio language")
                 .setSingleChoiceItems(arrayOf("Website default","English"),audio) { _,i->audio=i }
-                .setPositiveButton("Choose server") { _,_->server(if(audio==1) "en" else "") }.setNegativeButton("Cancel",null).show()
+                .setPositiveButton("Choose server") { _,_->
+                    val selectedAudio=if(audio==1) "en" else ""
+                    if(!H123RenderedServer.supports(url)) server(selectedAudio)
+                    else {
+                        val canceled=java.util.concurrent.atomic.AtomicBoolean(false)
+                        val loading=AlertDialog.Builder(activity).setTitle("Reading current website servers")
+                            .setNegativeButton("Cancel"){ _,_->canceled.set(true) }.setOnCancelListener{canceled.set(true)}.create()
+                        loading.show()
+                        Thread {
+                            val choices=runCatching { WebsiteHandlerBridge.h123Options(activity.applicationContext,url) {
+                                canceled.get() || activity.isFinishing || activity.isDestroyed
+                            } }
+                            activity.runOnUiThread {
+                                loading.dismiss()
+                                if(!canceled.get() && !activity.isFinishing && !activity.isDestroyed) {
+                                    choices.onSuccess { server(selectedAudio,it) }.onFailure {
+                                        AlertDialog.Builder(activity).setTitle("Current server list unavailable")
+                                            .setMessage("The website’s server list could not be verified. No server was substituted. You can retry or open Browser Assist.")
+                                            .setPositiveButton("Retry"){ _,_->choose(activity,url,done) }
+                                            .setNegativeButton("Cancel",null).show()
+                                    }
+                                }
+                            }
+                        }.start()
+                    }
+                }.setNegativeButton("Cancel",null).show()
         } else server("")
     }
     private fun ani(activity: Activity,url: String,done: ()->Unit) {

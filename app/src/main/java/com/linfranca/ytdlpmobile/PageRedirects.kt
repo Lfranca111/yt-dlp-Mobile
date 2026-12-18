@@ -29,7 +29,7 @@ internal object PageRedirects {
             return PageRedirectPolicy.Result(raw,raw,listOf(raw),false,"existing_media_or_share_link_path",extractorOnly=extractorFallback)
         val effectiveAgent=userAgent.ifBlank { runCatching { MonitoringSession.agent(MonitoringSession.mode(c,raw),android.webkit.WebSettings.getDefaultUserAgent(c)) }.getOrDefault("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36") }
         var deadline=System.nanoTime()+25_000_000_000L
-        val jar=runCatching { File(cookieFile.ifBlank { File(c.filesDir,"cookies/imported-cookies.txt").path }).takeIf { it.length() in 1..8_000_000 }?.readLines().orEmpty() }.getOrDefault(emptyList())
+        val jar=runCatching { File(cookieFile.ifBlank { if(CleanWebsiteSession.enabled()) "" else File(c.filesDir,"cookies/imported-cookies.txt").path }).takeIf { it.length() in 1..8_000_000 }?.readLines().orEmpty() }.getOrDefault(emptyList())
         val initial=URI(raw)
         fun active(): Int {
             if(stopped()) throw CancellationException("Page redirect check canceled")
@@ -39,17 +39,18 @@ internal object PageRedirects {
         fun request(url: String,body: Boolean,head: Boolean=!body): PageRedirectPolicy.Response {
             val timeout=active();PageRedirectPolicy.address(url)
             val u=URI(url);val connection=u.toURL().openConnection() as HttpURLConnection
+                if(CleanWebsiteSession.enabled()) connection.useCaches=false
             connection.instanceFollowRedirects=false;connection.connectTimeout=timeout;connection.readTimeout=timeout
             connection.requestMethod=if(head) "HEAD" else "GET"
             connection.setRequestProperty("User-Agent",effectiveAgent)
             connection.setRequestProperty("Accept","text/html,application/xhtml+xml,*/*;q=0.8")
-            val browser=runCatching { CookieManager.getInstance().getCookie(url).orEmpty() }.getOrDefault("")
+            val browser=runCatching { CleanWebsiteSession.cookies(url).orEmpty() }.getOrDefault("")
             val rawAllowed=u.scheme==initial.scheme && u.rawAuthority==initial.rawAuthority
             val cookies=listOf(browser,WebsiteHandlerBridge.cookieHeader(jar,url),rawCookies.takeIf { rawAllowed }.orEmpty()).filter { it.isNotBlank() }.joinToString("; ")
             if(cookies.isNotBlank()) connection.setRequestProperty("Cookie",cookies)
             try {
                 val status=connection.responseCode
-                connection.headerFields.filterKeys { it?.equals("Set-Cookie",true)==true }.values.flatten().forEach { value -> runCatching { CookieManager.getInstance().setCookie(url,value) } }
+                connection.headerFields.filterKeys { it?.equals("Set-Cookie",true)==true }.values.flatten().forEach { value -> runCatching { CleanWebsiteSession.accept(url,value) } }
                 val html=if(body && status==200 && (connection.contentType.orEmpty().contains("html",true) || connection.contentType.orEmpty().contains("javascript",true) || u.path.endsWith(".js",true) || u.path.endsWith(".mjs",true))) {
                     val bytes=java.io.ByteArrayOutputStream();connection.inputStream.use { input ->
                         val buffer=ByteArray(8192)
@@ -65,11 +66,11 @@ internal object PageRedirects {
         },stopped,report,inspectUnknown=WebsiteDomains.site(raw)!=null || MonitoringPolicy.handler(raw)=="General fallback",renderProgress={ target,observe ->
             if(!allowRender) throw PageInspectionIncomplete("rendering is deferred by this monitoring execution policy")
             val uri=URI(target)
-            val browser=runCatching { CookieManager.getInstance().getCookie(target).orEmpty() }.getOrDefault("")
+            val browser=runCatching { CleanWebsiteSession.cookies(target).orEmpty() }.getOrDefault("")
             val allowed=uri.scheme==initial.scheme && uri.rawAuthority==initial.rawAuthority
             val scoped=listOf(browser,WebsiteHandlerBridge.cookieHeader(jar,target),rawCookies.takeIf { allowed }.orEmpty()).filter { it.isNotBlank() }.joinToString("; ")
             val started=System.nanoTime()
-            try { WebsiteRecognitionRenderer.render(c,target,scoped,effectiveAgent,stopped,report,observe) }
+            try { WebsiteRecognitionRenderer.render(c,target,scoped,effectiveAgent,stopped,report,observe=observe) }
             finally { deadline+=System.nanoTime()-started }
         },extractorFallback=extractorFallback)
         if(result.verified && (result.target!=raw || result.handler.isNotBlank())) {

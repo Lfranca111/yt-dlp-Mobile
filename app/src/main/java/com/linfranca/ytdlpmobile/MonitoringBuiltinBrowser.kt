@@ -58,6 +58,6 @@ internal object MonitoringBuiltinBrowser {
         // Skip the extractor that already failed; require an advancing manifest and matching audio.
         val result=CustomLiveResolver.resolve(c,j,"",stopped,requireAdvancing=true,skipExtractor=true)
         check(result.live!=null && result.video.isNotBlank()) { "Browser recovery did not verify fresh live playback; state unknown" }
-        return result.copy(live=item,detail="Fresh built-in live playback verified using saved browser session")
+        return result.copy(live=item,detail=if(CleanWebsiteSession.enabled()) "Fresh built-in live playback verified using clean browser session" else "Fresh built-in live playback verified using saved browser session")
     }
 }

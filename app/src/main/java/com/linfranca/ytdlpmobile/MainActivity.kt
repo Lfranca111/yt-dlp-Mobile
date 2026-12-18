@@ -118,7 +118,7 @@ class MainActivity : DisplayActivity() {
                     browserCaptured = true,
                     downloadInfoJson = source.info.toString(),
                     downloadDiagnostics = source.diagnostics,
-                    prepareBrowserBatch = { request = it }
+                    prepareBrowserBatch = { request = it }, cleanBrowser = data.getBooleanExtra(CleanWebsiteSession.EXTRA,false)
                 )
                 request
             }
@@ -134,7 +134,8 @@ class MainActivity : DisplayActivity() {
                 capturedHeadersJson = data.getStringExtra(BrowserSessionActivity.EXTRA_HEADERS_JSON).orEmpty(),
                 browserCaptured = true,
                 downloadInfoJson = data.getStringExtra(BrowserSessionActivity.EXTRA_DOWNLOAD_INFO_JSON).orEmpty(),
-                downloadDiagnostics = data.getStringExtra(BrowserSessionActivity.EXTRA_DOWNLOAD_DIAGNOSTICS).orEmpty()
+                downloadDiagnostics = data.getStringExtra(BrowserSessionActivity.EXTRA_DOWNLOAD_DIAGNOSTICS).orEmpty(),
+                cleanBrowser = data.getBooleanExtra(CleanWebsiteSession.EXTRA,false)
             )
         }
     }
@@ -335,13 +336,31 @@ class MainActivity : DisplayActivity() {
         fun subtitleOptionsEnabled() {
             val enabled=subtitleSwitch.isChecked || formatInput.text.toString()==DownloadService.PRESET_SUBTITLES
             autoSubtitleSwitch.isEnabled=enabled;subLanguageLayout.isEnabled=enabled
+            subtitleLanguagePresetButton.isEnabled=enabled
             if(!enabled) autoSubtitleSwitch.isChecked=false
         }
         subtitleSwitch.setOnCheckedChangeListener { _, _ -> subtitleOptionsEnabled() }
         formatInput.doAfterTextChanged { subtitleOptionsEnabled() }
         subtitleOptionsEnabled()
+        subtitleLanguagePresetButton.setOnClickListener {
+            val presets=SubtitleLanguagePresets.entries
+            val popup=androidx.appcompat.widget.PopupMenu(this@MainActivity,subtitleLanguagePresetButton)
+            presets.forEachIndexed { index, preset -> popup.menu.add(0,index+1,index,preset.label) }
+            popup.setOnMenuItemClickListener { item ->
+                presets.getOrNull(item.itemId-1)?.let { preset ->
+                    subLanguageInput.setText(preset.expression)
+                    subLanguageInput.setSelection(preset.expression.length)
+                }
+                true
+            }
+            popup.show()
+        }
         downloadButton.setOnClickListener { startDownload() }
         savePostTextButton.setOnClickListener { openBrowserAssist(BrowserSessionActivity.MODE_TEXT) }
+        cleanBrowserAssist.isChecked = getSharedPreferences("browser_assist_options", MODE_PRIVATE).getBoolean("clean", false)
+        cleanBrowserAssist.setOnCheckedChangeListener { _, checked ->
+            getSharedPreferences("browser_assist_options", MODE_PRIVATE).edit().putBoolean("clean", checked).apply()
+        }
         browserAssistButton.setOnClickListener { openBrowserAssist(BrowserSessionActivity.MODE_DOWNLOAD) }
         recordStreamButton.setOnClickListener { openBrowserAssist(BrowserSessionActivity.MODE_RECORD) }
         reopenStalledStreamButton.setOnClickListener {
@@ -544,7 +563,7 @@ class MainActivity : DisplayActivity() {
     private fun startDownload(
         overrideUrl: String? = null, referer: String = "", cookies: String = "", userAgent: String = "",
         capturedHeadersJson: String = "", browserCaptured: Boolean = false, downloadInfoJson: String = "", downloadDiagnostics: String = "", playbackChosen: Boolean = false, pageChecked: Boolean = false, choiceTarget: String? = null,
-        prepareBrowserBatch: ((Intent) -> Unit)? = null
+        prepareBrowserBatch: ((Intent) -> Unit)? = null, cleanBrowser: Boolean = false
     ) {
         val url = overrideUrl ?: binding.urlInput.text?.toString()?.trim().orEmpty()
         if (!validUrl(url)) { binding.urlInput.error = "Enter a complete http:// or https:// link."; return }
@@ -560,6 +579,19 @@ class MainActivity : DisplayActivity() {
                     if(!isFinishing && !isDestroyed) {
                         if(overrideUrl==null && binding.urlInput.text?.toString()?.trim()!=url) binding.statusText.text="Link changed; press Download again."
                         else result.onSuccess { resolved ->
+                            if(resolved.extractorOnly && WatchPageIdentity.currentAniBrowserRoute(url)) {
+                                binding.statusText.text="This AniWaves page uses a different player layout."
+                                androidx.appcompat.app.AlertDialog.Builder(this)
+                                    .setTitle("AniWaves player layout changed")
+                                    .setMessage("The old episode and server selector did not match this page. Open Browser Assist to choose the episode, audio and server on the page, or try the normal extractor.")
+                                    .setPositiveButton("Open Browser Assist") { _,_->launchBrowserAssist(BrowserSessionActivity.MODE_DOWNLOAD,url) }
+                                    .setNeutralButton("Try extractor") { _,_->
+                                        startDownload(overrideUrl=url,referer=referer,cookies=cookies,userAgent=userAgent,capturedHeadersJson=capturedHeadersJson,
+                                            downloadDiagnostics=(downloadDiagnostics+"\n"+pageLog).takeLast(2000),
+                                            playbackChosen=true,pageChecked=true,choiceTarget=url)
+                                    }.setNegativeButton("Cancel",null).show()
+                                return@onSuccess
+                            }
                             binding.statusText.text="Website checked; choose download options."
                             startDownload(overrideUrl=url,referer=referer,cookies=cookies,userAgent=userAgent,capturedHeadersJson=capturedHeadersJson,
                                 browserCaptured=false,downloadInfoJson=downloadInfoJson,downloadDiagnostics=(downloadDiagnostics+"\n"+pageLog).takeLast(2000),
@@ -595,7 +627,8 @@ class MainActivity : DisplayActivity() {
             putExtra(DownloadService.EXTRA_BROWSER_CAPTURED, browserCaptured)
             putExtra(DownloadService.EXTRA_DOWNLOAD_INFO_JSON, downloadInfoJson)
             putExtra(DownloadService.EXTRA_DOWNLOAD_DIAGNOSTICS, downloadDiagnostics)
-            if (importedCookieFile.isFile) putExtra(DownloadService.EXTRA_COOKIE_FILE, importedCookieFile.absolutePath)
+            putExtra(CleanWebsiteSession.EXTRA, cleanBrowser)
+            if (!cleanBrowser && importedCookieFile.isFile) putExtra(DownloadService.EXTRA_COOKIE_FILE, importedCookieFile.absolutePath)
         }
         if(!browserCaptured) {
             try {
@@ -631,6 +664,7 @@ class MainActivity : DisplayActivity() {
         } ?: url else url
         browserAssist.launch(Intent(this, BrowserSessionActivity::class.java).apply {
             putExtra(BrowserSessionActivity.EXTRA_PAGE_URL, page); putExtra(BrowserSessionActivity.EXTRA_MODE, mode)
+            putExtra(CleanWebsiteSession.EXTRA, (mode == BrowserSessionActivity.MODE_DOWNLOAD || mode == BrowserSessionActivity.MODE_RECORD) && binding.cleanBrowserAssist.isChecked)
         })
     }
 

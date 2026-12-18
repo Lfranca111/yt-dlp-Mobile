@@ -26,8 +26,8 @@ internal object WebsiteHandlerBridge {
         fun remainingMs()=((deadline-System.nanoTime())/1_000_000L).coerceAtLeast(1)
         fun active() { if(stopped()) throw CancellationException("Website handler canceled");check(System.nanoTime()<deadline) { "Website handler timed out" } }
         fun cookies(url: String): String {
-            val browser=CookieManager.getInstance().getCookie(url).orEmpty()
-            val imported=runCatching { File(cookieFile.ifBlank { File(c.filesDir,"cookies/imported-cookies.txt").path }).takeIf { it.isFile }?.readLines().orEmpty() }.getOrDefault(emptyList())
+            val browser=CleanWebsiteSession.cookies(url).orEmpty()
+            val imported=runCatching { File(cookieFile.ifBlank { if(CleanWebsiteSession.enabled()) "" else File(c.filesDir,"cookies/imported-cookies.txt").path }).takeIf { it.isFile }?.readLines().orEmpty() }.getOrDefault(emptyList())
             session.load(imported.joinToString("\n"),url,overwrite=false)
             val available=listOf(browser,if(URI(url).host==URI(original).host) rawCookies else "",cookieHeader(imported,url)).filter { it.isNotBlank() }.joinToString("; ")
             session.observe(url,available)
@@ -39,12 +39,16 @@ internal object WebsiteHandlerBridge {
             repeat(5) {
                 active();WebsiteSourceResolver.requireHttp(target)
                 val conn=URI(target).toURL().openConnection() as HttpURLConnection
+                if(CleanWebsiteSession.enabled()) conn.useCaches=false
                 conn.instanceFollowRedirects=false;conn.connectTimeout=10000;conn.readTimeout=10000
                 conn.setRequestProperty("User-Agent",agent);MediaRequestPolicy.referrer(referer,target).takeIf(String::isNotBlank)?.let { conn.setRequestProperty("Referer",it) }
                 conn.setRequestProperty("Range","bytes=0-4095")
                 cookies(target).takeIf { it.isNotBlank() }?.let { conn.setRequestProperty("Cookie",it) }
                 try {
-                    val status=conn.responseCode
+                    val status=try { conn.responseCode } catch(e: java.net.UnknownHostException) {
+                        log("website DNS lookup failed; host=${URI(target).host}; URL values omitted")
+                        throw e
+                    }
                     session.accept(target,conn.headerFields.entries.filter { it.key!=null }.associate { it.key!! to it.value })
                     if(status in 300..399) {
                         target=URI(target).resolve(conn.getHeaderField("Location") ?: return false).toString()
@@ -82,7 +86,7 @@ internal object WebsiteHandlerBridge {
                         WebsiteSourceResolver.listing(page.url,page.html).map { it.id }.also { check(it.isNotEmpty()) { "No scoped WCOStream series listing" } }
                     }
                 })
-                active();CookieManager.getInstance().flush()
+                active();CleanWebsiteSession.flush()
                 log("WCOStream saved browser page validated; session values omitted")
                 snapshot.html
             } catch(e: CancellationException) { throw e }
@@ -97,6 +101,7 @@ internal object WebsiteHandlerBridge {
             repeat(5) {
                 active();WebsiteSourceResolver.requireHttp(target)
                 val conn=URI(target).toURL().openConnection() as HttpURLConnection
+                if(CleanWebsiteSession.enabled()) conn.useCaches=false
                 conn.instanceFollowRedirects=false;val remaining=((deadline-System.nanoTime())/1_000_000L).coerceIn(1,12000).toInt();conn.connectTimeout=remaining;conn.readTimeout=remaining
                 conn.setRequestProperty("User-Agent",agent);conn.setRequestProperty("Accept","*/*")
                 MediaRequestPolicy.referrer(referer,target).takeIf(String::isNotBlank)?.let { conn.setRequestProperty("Referer",it) }
@@ -104,9 +109,12 @@ internal object WebsiteHandlerBridge {
                 val cookie=cookies(target);if(cookie.isNotBlank()) conn.setRequestProperty("Cookie",cookie)
                 if(URI(target).host==initialHost) headers.forEach { (key,value)->conn.setRequestProperty(key,value) }
                 try {
-                    val status=conn.responseCode
+                    val status=try { conn.responseCode } catch(e: java.net.UnknownHostException) {
+                        log("website DNS lookup failed; host=${URI(target).host}; URL values omitted")
+                        throw e
+                    }
                     session.accept(target,conn.headerFields.entries.filter { it.key!=null }.associate { it.key!! to it.value })
-                    conn.headerFields.filterKeys { it?.equals("Set-Cookie",true)==true }.values.flatten().forEach { CookieManager.getInstance().setCookie(target,it) }
+                    conn.headerFields.filterKeys { it?.equals("Set-Cookie",true)==true }.values.flatten().forEach { CleanWebsiteSession.accept(target,it) }
                     log("website HTTP; request=$requestId; elapsedMs=${(System.nanoTime()-requestStarted)/1_000_000}; pathKind=${if(URI(target).path.startsWith("/api/vidora/")) "player-api" else "page-or-script"}; refererPresent=${MediaRequestPolicy.referrer(referer,target).isNotBlank()}; originPresent=${headers.keys.any { it.equals("Origin",true) }}; playerKeyPresent=${headers.keys.any { it.equals("x-player-key",true) }}; host=${URI(target).host}; status=$status; responseType=${conn.contentType?.substringBefore(';')}; session=${cookie.isNotBlank()}; values omitted")
                     if(status in 300..399) {
                         target=URI(target).resolve(conn.getHeaderField("Location") ?: error("Website redirect has no destination")).toString()
@@ -131,9 +139,47 @@ internal object WebsiteHandlerBridge {
             error("Too many website redirects")
         }
     }
+    private fun modernAniOptions(c: Context,url: String,client: Client,stopped: ()->Boolean,log: (String)->Unit): AniPlaybackCatalog.Catalog {
+        val static=try { AniModernCatalog.parse(url,client.get(url,"",emptyMap())) }
+            catch(e: CancellationException) { throw e } catch(_: Exception) { null }
+        if(static!=null) return static
+        var catalog: AniPlaybackCatalog.Catalog?=null
+        val rendered=WebsiteRecognitionRenderer.render(c,url,client.cookies(url),client.agent,stopped,log) { response ->
+            AniModernCatalog.parse(url,response.html).also { catalog=it }!=null
+        }
+        return catalog ?: AniModernCatalog.parse(url,rendered.html) ?: error("AniWaves current episode controls could not be verified")
+    }
     fun aniOptions(c: Context,url: String,stopped: ()->Boolean): AniPlaybackCatalog.Catalog {
         val client=Client(c,url,stopped,{})
+        if(WatchPageIdentity.currentAniBrowserRoute(url)) {
+            try { return modernAniOptions(c,url,client,stopped,{}) }
+            catch(e: CancellationException) { throw e } catch(_: Exception) { client.active() }
+        }
         return AniPlaybackCatalog.load(url) { target,referer -> client.get(target,referer,emptyMap()) }
+    }
+    fun h123Options(c: Context,url: String,stopped: ()->Boolean): List<Int> {
+        val client=Client(c,url,stopped,{})
+        val static=try { H123RenderedServer.catalog(url,client.get(url,"",emptyMap())) }
+            catch(e: CancellationException) { throw e } catch(_: Exception) { emptyList() }
+        if(static.isNotEmpty()) return static
+        // Keep legacy static configuration choices without relying on a provider hostname list.
+        val document=client.get(url,"",emptyMap())
+        val scripts=WebsitePageFingerprint.scripts(url,document).take(12).mapNotNull {
+            try { client.get(it,url,emptyMap()) }
+            catch(e: CancellationException) { throw e } catch(_: Exception) { null }
+        }.joinToString("\n")
+        val configured=H123ServerConfig.parse(scripts,"movie/1").map { it.number }
+        if(configured.isNotEmpty()) return configured
+        // Original legacy selector behavior, only for the actually exposed legacy provider.
+        if(scripts.contains("https://moviesapi.to/")) return (1..6).toList()
+
+        var choices=emptyList<Int>()
+        val rendered=WebsiteRecognitionRenderer.render(c,url,client.cookies(url),client.agent,stopped,{}) {
+            H123RenderedServer.catalog(url,it.html).also { found->choices=found }.isNotEmpty()
+        }
+        return choices.ifEmpty { H123RenderedServer.catalog(url,rendered.html) }.also {
+            check(it.isNotEmpty()) { "Current website server options could not be verified" }
+        }
     }
     fun prepare(c: Context,url: String,cookieFile: String,rawCookies: String,userAgent: String,stopped: ()->Boolean,
         process: (String?)->Unit,log: (String)->Unit,onFailure: (WebsiteDownloadFailure.Reason)->Unit = {}): Prepared? {
@@ -149,9 +195,10 @@ internal object WebsiteHandlerBridge {
         return try {
             log("$site dedicated playback handler started")
             val chosen=PlaybackChoice.apply(c,url)
-            val resolved=WebsiteSourceResolver(client::get,stopped,log,client::playable,browserPlayback={ seed ->
+            val modernAni=WatchPageIdentity.currentAniBrowserRoute(chosen)
+            fun capture(seed: WebsiteSourceResolver.Media): WebsiteSourceResolver.Media {
                 client.active();client.cookies(seed.playerPage)
-                val captured=H123WebsiteCapture.capture(c,seed,client.agent,client.session.netscape().lines(),{ client.active();false },log,preferAudioMaster=PlaybackChoice.get(c,chosen).audio=="en") { media,headers,seconds ->
+                val captured=H123WebsiteCapture.capture(c,seed,client.agent,client.session.netscape().lines(),{ client.active();false },log,preferAudioMaster=PlaybackChoice.get(c,chosen).audio=="en",modernAni=modernAni) { media,headers,seconds ->
                     if(stopped()) throw CancellationException("Download canceled")
                     try {
                         val candidate=VerifiedMediaAccess(seed.playerPage,client.agent,{ target -> headers+mapOf("Cookie" to client.cookies(target)) },stopped,client.session,budgetMs=minOf(6000,client.remainingMs()))
@@ -163,11 +210,35 @@ internal object WebsiteHandlerBridge {
                     } catch(e: CancellationException) { throw e }
                     catch(e: Exception) { log("h123 background validation failed; websiteServer=${seed.playerServer}; category=${WebsiteDownloadFailure.describe(e).kind}");false }
                 }
-                seed.copy(url=captured.url,headers=captured.headers,expectedSeconds=captured.duration,browserResolved=true)
-            }).resolve(chosen)
+                return seed.copy(url=captured.url,headers=captured.headers,expectedSeconds=captured.duration,browserResolved=true)
+            }
+            val resolved=if(modernAni) {
+                val selection=PlaybackChoice.get(c,chosen)
+                val audio=selection.audio.ifBlank { "sub" }
+                val catalog=modernAniOptions(c,chosen,client,stopped,log)
+                val matches=catalog.groups.firstOrNull { it.key==audio }?.servers.orEmpty()
+                    .filter { selection.server.isBlank() || it.name.equals(selection.server,true) }
+                check(matches.isNotEmpty()) { "AniWaves selected audio or server is unavailable on this episode" }
+                var picked: WebsiteSourceResolver.Media?=null
+                var cause: Exception?=null
+                for(option in matches) {
+                    client.active()
+                    val path=URI(chosen).path
+                    val title=path.split('/')[2].substringAfter('-').replace('-',' ')
+                    val mediaId=listOf("aniwaves-modern",WatchPageIdentity.leadingId(path),catalog.episode,audio).joinToString(":")
+                    val seed=WebsiteSourceResolver.Media(chosen,mediaId,title,"",option.token,playerPage=option.token,
+                        playerSource="ani-modern",playerServer=option.name.substringAfterLast(' ').toInt())
+                    try { picked=capture(seed);break }
+                    catch(e: CancellationException) { throw e }
+                    catch(e: Exception) { cause=e;log("AniWaves selected public player unavailable; audio=$audio; "+option.name+"; cause="+WebsiteDownloadFailure.describe(e).kind) }
+                }
+                picked ?: throw IllegalStateException("AniWaves current player could not prepare this episode",cause)
+            } else WebsiteSourceResolver(client::get,stopped,log,client::playable,browserPlayback=::capture,renderedH123Server={ page,suffix,n ->
+                H123RenderedServer.resolve(c,page,suffix,n,client.cookies(page),client.agent,{ client.active();false },log)
+            },renderedH123Catalog={ page -> h123Options(c,page,{ client.active();false }) }).resolve(chosen)
             server=resolved.playerServer
             preparation("flush-browser-session")
-            client.active();CookieManager.getInstance().flush()
+            client.active();CleanWebsiteSession.flush()
             if(site=="h123movies") {
                 val media=URI(resolved.url)
                 val kind=when {
@@ -190,7 +261,7 @@ internal object WebsiteHandlerBridge {
             val cookieJar=File(c.cacheDir,"website-jars/${UUID.randomUUID()}.txt").apply {
                 parentFile?.mkdirs()
                 val combined=MediaCookieJar()
-                File(cookieFile.ifBlank { File(c.filesDir,"cookies/imported-cookies.txt").path }).takeIf { it.isFile }?.let { combined.load(it.readText()) }
+                File(cookieFile.ifBlank { if(CleanWebsiteSession.enabled()) "" else File(c.filesDir,"cookies/imported-cookies.txt").path }).takeIf { it.isFile }?.let { combined.load(it.readText()) }
                 combined.load(info.optString("_app_cookie_jar"))
                 writeText(combined.netscape())
             }
@@ -262,7 +333,7 @@ internal object WebsiteHandlerBridge {
             WebsiteSourceResolver.listing(snapshot.url,snapshot.html)
         }
         check(items.isNotEmpty()) { "No verified website listing; baseline retained" }
-        CookieManager.getInstance().flush()
+        CleanWebsiteSession.flush()
         return MonitoringResult(items=items,detail="$site: ${items.size} recent episode/video entries; first 200 scoped matches")
     }
     internal fun cookieHeader(lines: List<String>,url: String,now: Long=System.currentTimeMillis()/1000): String {

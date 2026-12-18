@@ -96,7 +96,7 @@ internal class MonitoringDownloadEngine(owner: MediaTaskService, taskId: String)
         val userAgent = intent.getStringExtra(EXTRA_USER_AGENT).orEmpty()
         var capturedHeaders = parseCapturedHeaders(intent.getStringExtra(EXTRA_HEADERS_JSON).orEmpty())
         val browserCaptured = intent.getBooleanExtra(EXTRA_BROWSER_CAPTURED, false)
-        val suppliedCookieFile = intent.getStringExtra(EXTRA_COOKIE_FILE).orEmpty()
+        val suppliedCookieFile = if(intent.getBooleanExtra(CleanWebsiteSession.EXTRA,false)) "" else intent.getStringExtra(EXTRA_COOKIE_FILE).orEmpty()
         val downloadInfo = intent.getStringExtra(EXTRA_DOWNLOAD_INFO_JSON).orEmpty()
 
         taskState.running = true
@@ -111,6 +111,8 @@ internal class MonitoringDownloadEngine(owner: MediaTaskService, taskId: String)
         watchNetwork()
 
         executor.execute {
+            val previousClean=CleanWebsiteSession.enter(intent.getBooleanExtra(CleanWebsiteSession.EXTRA,false))
+            if(CleanWebsiteSession.enabled()) appendLog("Clean website session: imported and shared browser cookies excluded; fresh captured cookies may be used.")
             val sessionDir = TransferQueue.workDirectory(this,transferId,"download")
             var cookieFile=suppliedCookieFile
             var completed=false
@@ -355,7 +357,7 @@ internal class MonitoringDownloadEngine(owner: MediaTaskService, taskId: String)
                     failure.contains("no impersonate target", true) ->
                         "This site requires browser protection. Use Browser-assisted download."
                     failure.contains("confirm you’re not a bot", true) || failure.contains("confirm you're not a bot", true) ->
-                        "YouTube does not trust this network/IP. Import cookies.txt from your own session or change networks, then retry."
+                        "YouTube requested bot verification. The cause is unconfirmed (session, cookies, extractor or network). Try Clean Browser Assist if Chrome works; do not assume an IP block."
                     failure.contains("Usage: yt-dlp", true) || failure.contains("optparse", true) ->
                         "Invalid Extra arguments. Correct or clear them, then retry."
                     rateRecovery.encountered && DownloadFailurePolicy.unsupported(failure) ->
@@ -381,6 +383,7 @@ internal class MonitoringDownloadEngine(owner: MediaTaskService, taskId: String)
                 val finalLog=if(browserCaptured) "$details\n$message" else listOf(taskState.log,e.message.orEmpty().takeIf { it!=message && message==defaultMessage }.orEmpty(),message).filter(String::isNotBlank).joinToString("\n")
                 finish(message, taskState.progress, finalLog.takeLast(MAX_LOG_CHARS))
             } finally {
+                CleanWebsiteSession.restore(previousClean)
                 dedicated?.close()
                 processId = null
                 stopWatchingNetwork()
@@ -429,6 +432,7 @@ internal class MonitoringDownloadEngine(owner: MediaTaskService, taskId: String)
             .addOption("--abort-on-unavailable-fragments")
             .addOption("-o", File(sessionDir, if (playlist) "%(playlist_index)03d - %(title)s.%(ext)s" else "%(title)s [%(id)s].%(ext)s").absolutePath)
 
+        if(CleanWebsiteSession.enabled()) request.addOption("--ignore-config").addOption("--no-cache-dir")
         if (infoFile != null) request.addOption("--load-info-json", infoFile.absolutePath)
 
         request.addOption("--concurrent-fragments", if(speedBoost) MAX_CONCURRENT_FRAGMENTS else 1)

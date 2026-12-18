@@ -20,7 +20,7 @@ internal class VerifiedMediaAccess(private val referer: String,private val agent
         val h=extra(url).filterKeys { it.lowercase() !in setOf("range","host","content-length","accept-encoding","connection") }.toMutableMap()
         if(h.keys.none { it.equals("user-agent",true) }) h["User-Agent"]=agent
         if(h.keys.none { it.equals("referer",true) }) MediaRequestPolicy.referrer(referer,url).takeIf(String::isNotBlank)?.let { h["Referer"]=it }
-        if(h.keys.none { it.equals("cookie",true) }) CookieManager.getInstance().getCookie(url)?.takeIf(String::isNotBlank)?.let { h["Cookie"]=it }
+        if(h.keys.none { it.equals("cookie",true) }) CleanWebsiteSession.cookies(url)?.takeIf(String::isNotBlank)?.let { h["Cookie"]=it }
         session.observe(url,h.entries.firstOrNull { it.key.equals("cookie",true) }?.value.orEmpty())
         h.keys.filter { it.equals("cookie",true) }.toList().forEach { h.remove(it) }
         session.header(url).takeIf(String::isNotBlank)?.let { h["Cookie"]=it }
@@ -32,6 +32,7 @@ internal class VerifiedMediaAccess(private val referer: String,private val agent
         repeat(5) {
             active();check(allowedUrl(target)) { "Media redirect outside this provider scope" };val uri=URI(target);require(uri.scheme in setOf("https","http") && !uri.host.isNullOrBlank() && uri.userInfo==null) { "Invalid media address" }
             val conn=URI(target).toURL().openConnection() as HttpURLConnection
+                if(CleanWebsiteSession.enabled()) conn.useCaches=false
             val timeout=((deadline-System.nanoTime())/1_000_000L).coerceIn(1,8000).toInt()
             conn.instanceFollowRedirects=false;conn.connectTimeout=timeout;conn.readTimeout=timeout
             headers(target).filterKeys { URI(target).host==firstHost || it.lowercase() !in setOf("authorization","proxy-authorization") }.forEach { (k,v)->conn.setRequestProperty(k,v) }

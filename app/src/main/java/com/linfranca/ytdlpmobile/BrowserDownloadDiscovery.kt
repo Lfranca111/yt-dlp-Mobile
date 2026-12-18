@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Download-only observer; existing live recording discovery remains independent. */
 internal class BrowserDownloadDiscovery(private val activity: Activity,private val web: WebView,private val initial: String,
-    private val status: (String)->Unit,private val completed: (Intent)->Unit) {
+    private val status: (String)->Unit,private val completed: (Intent)->Unit, private val cookieManager: CookieManager = CookieManager.getInstance()) {
     private data class Candidate(val url: String,val at: Long,val frame: String="",val mediaKind: String="",val headers: Map<String,String> = emptyMap())
     private data class Player(val frame: String,val at: Long,val duration: Double,val area: Double,val url: String,val title: String,val page: String,val drm: Boolean)
     private val vimeoInitial = VimeoBrowserVod.page(initial)
@@ -105,6 +105,7 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
         busy=true;val epoch=generation;val page=web.url ?: initial;val agent=web.settings.userAgentString;val pageTitle=web.title.orEmpty();val selectedChoice=choice
         status("Verifying the playing video's playlists and complete duration…")
         Thread {
+            val rejected=linkedMapOf<String,Int>()
             val results=mutableListOf<Pair<Candidate,JSONObject>>();val deadline=System.nanoTime()+75_000_000_000L
             if (VimeoBrowserVod.page(page)) {
                 val player = active.singleOrNull()
@@ -118,7 +119,7 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
                             val observed = byUrl[url]?.headers.orEmpty()
                             val safe = observed.filterKeys { !it.equals("cookie", true) }
                             val cookie = observed.entries.firstOrNull { it.key.equals("cookie", true) }?.value
-                                ?: CookieManager.getInstance().getCookie(url).orEmpty()
+                                ?: cookieManager.getCookie(url).orEmpty()
                             safe + mapOf("Cookie" to cookie)
                         }, { closed || generation != epoch }, budgetMs = 18_000, allowedUrl = VimeoBrowserVod::media)
                         val chosen = VimeoBrowserVod.select(page, pageTitle.ifBlank { player.title },
@@ -144,7 +145,7 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
                 try {
                     val access=VerifiedMediaAccess(page,agent,{ target ->
                         val h=if(URI(target).host==URI(candidate.url).host) candidate.headers else candidate.headers.filterKeys { it.lowercase() in setOf("referer","origin","user-agent") }
-                        h.filterKeys { !it.equals("cookie",true) } + mapOf("Cookie" to (h.entries.firstOrNull { it.key.equals("cookie",true) }?.value ?: CookieManager.getInstance().getCookie(target).orEmpty()))
+                        h.filterKeys { !it.equals("cookie",true) } + mapOf("Cookie" to (h.entries.firstOrNull { it.key.equals("cookie",true) }?.value ?: cookieManager.getCookie(target).orEmpty()))
                     },{ closed || generation!=epoch || System.nanoTime()>deadline })
                     val info=access.plan(candidate.url,page,pageTitle.ifBlank { player?.title.orEmpty() },player?.duration ?: 0.0,DownloadMediaPolicy.audioOnly(candidate.url))
                     val duration=info.optDouble("_app_expected_duration",0.0);val expected=player?.duration ?: 0.0
@@ -156,7 +157,11 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
                     info.put("_app_variant",selectedChoice.variant()).put("_app_audio",selectedChoice.audio).put("_app_server",selectedChoice.server)
                     results+=candidate to info
                     MonitoringStore.log(activity,"download candidate verified; kind=${candidate.mediaKind}; expectedSeconds=${duration.toInt()}; segments=${info.optInt("_app_expected_segments")}; activeFrame=${candidate.frame in frameIds}; URL values omitted")
-                } catch(e: Exception) { MonitoringStore.log(activity,"download candidate rejected; ${MonitoringStore.error(e)}; URL/header values omitted") }
+                } catch(e: Exception) {
+                    val kind=MonitoringFailure.kind(MonitoringStore.error(e))
+                    rejected[kind]=(rejected[kind] ?: 0)+1
+                    MonitoringStore.log(activity,"download candidate rejected; kind=${candidate.mediaKind}; reason=$kind; ${MonitoringStore.error(e)}; URL/header values omitted")
+                }
             }
             activity.runOnUiThread {
                 busy=false
@@ -164,7 +169,7 @@ internal class BrowserDownloadDiscovery(private val activity: Activity,private v
                 // Prefer the master over its inspected children, retaining all renditions for the preset.
                 val children=results.flatMap { (_,info)->val f=info.optJSONArray("formats");(0 until (f?.length() ?: 0)).mapNotNull { f?.optJSONObject(it)?.optString("url") } }.toSet()
                 val roots=results.filter { (candidate,info)->candidate.url !in children || (info.optJSONArray("formats")?.length() ?: 0)>1 }.ifEmpty { results }
-                if(roots.isEmpty()) { status("No complete media could be verified. Keep the selected video playing and retry; detailed reasons are in the monitoring log.");return@runOnUiThread }
+                if(roots.isEmpty()) { status("No complete media could be verified. "+(if(rejected.isEmpty()) "No verified playable source." else "Rejected: "+rejected.entries.joinToString { "${it.key} (${it.value})" }+".")+" Keep the video playing and retry; see monitoring log. If Chrome works, try Clean Browser Assist.");return@runOnUiThread }
                 fun choose(pair: Pair<Candidate,JSONObject>) {
                     val (candidate,info)=pair
                     status("Selected ${info.optDouble("_app_expected_duration").toInt()} seconds; preparing download…")

@@ -150,9 +150,12 @@ internal class MonitoringCheckRun(
             return ListenableWorker.Result.retry()
         }
         var scheduleNext=false
+        val previousClean=CleanWebsiteSession.enter(false)
         try {
             val r=MonitoringStore.get(c,id) ?: return ListenableWorker.Result.success()
             if(r.generation!=generation || (!r.enabled && !manual) || isStopped) return ListenableWorker.Result.success()
+            CleanWebsiteSession.enter(r.cleanSession)
+            MonitoringStore.log(c,"monitoring session policy; rule=$id; clean=${r.cleanSession}; saved cookies and browser data excluded=${r.cleanSession}")
             val now=System.currentTimeMillis()
             val expected=inputData.getLong("due",0)
             if(!manual && !MonitoringRecoveryPolicy.currentCheck(expected,r.next,now)) {
@@ -186,7 +189,7 @@ internal class MonitoringCheckRun(
                         try { promote(ForegroundInfo(21015,notification,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)) }
                         catch(e: Exception) { throw MonitoringRenderDeferred("Android did not allow the background browser worker; retry when permitted or use Open browser to check").apply { initCause(e) } }
                     browserPromoted=true
-                    MonitoringStore.log(c,"browser fallback foreground accepted; rule=$id; shared session; no Activity launched")
+                    MonitoringStore.log(c,"browser fallback foreground accepted; rule=$id; cleanSession=${r.cleanSession}; no Activity launched")
                 }
             }
             val custom=if(r.customSource.isNotBlank()) {
@@ -286,7 +289,7 @@ internal class MonitoringCheckRun(
             try {
                 if(scheduleNext && !isStopped) MonitoringStore.get(c,id)?.takeIf { it.generation==generation && it.enabled }
                     ?.let { MonitoringScheduler.successor(c,it) }
-            } finally { MonitoringWorker.gate.unlock() }
+            } finally { CleanWebsiteSession.restore(previousClean);MonitoringWorker.gate.unlock() }
         }
     }
 }

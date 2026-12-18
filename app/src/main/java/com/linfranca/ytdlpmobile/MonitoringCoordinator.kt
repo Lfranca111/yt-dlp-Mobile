@@ -64,6 +64,8 @@ object MonitoringCoordinator {
         executor.execute {
             val job=MonitoringStore.jobs(c).find { it.optString("id")==id } ?: run { active="";TransferQueue.complete(c,transferId,"Monitoring item was removed","",false,lease);return@execute }
             val trace=MonitoringTrace(c,"media-handoff").apply { rule(job.optString("rule")) }
+            val clean=job.optBoolean("cleanSession") || MonitoringStore.get(c,job.optString("rule"))?.cleanSession==true
+            val previousClean=CleanWebsiteSession.enter(clean)
             trace.event("queued-item","job=$id; transfer=$transferId; live=${job.optBoolean("live")}; freshDetection=true")
             try {
                 if(!TransferQueue.owns(c,transferId,lease)) return@execute
@@ -90,14 +92,15 @@ object MonitoringCoordinator {
                     } else MonitoringProbe(c) { !TransferQueue.owns(c,transferId,lease) }.apply { diagnosticRule=job.optString("rule") }.verify(MonitoringItem(job.getString("item"),url),MonitoringSession.mode(c,rule?.url ?: url))
                     trace.event("playback-verification","event=complete; stageElapsedMs=${android.os.SystemClock.elapsedRealtime()-verificationStarted}; videoAvailable=${result.video.isNotBlank()}; separateAudio=${result.audio.isNotBlank()}; videoHeaderCount=${result.videoHeaders.size}; audioHeaderCount=${result.audioHeaders.size}")
                     val request=Intent(c,MonitoringRecordingService::class.java).setAction(MonitoringRecordingService.ACTION_START)
+                        .putExtra(CleanWebsiteSession.EXTRA,clean)
                         .putExtra(MonitoringRecordingService.EXTRA_URL,result.video)
                         .putExtra(MonitoringRecordingService.EXTRA_AUDIO_URL,result.audio)
                         .putExtra(MonitoringRecordingService.EXTRA_PAGE_URL,url)
-                        .putExtra(MonitoringRecordingService.EXTRA_PAGE_COOKIES,android.webkit.CookieManager.getInstance().getCookie(url).orEmpty())
+                        .putExtra(MonitoringRecordingService.EXTRA_PAGE_COOKIES,CleanWebsiteSession.cookies(url).orEmpty())
                         .putExtra(MonitoringRecordingService.EXTRA_PAGE_USER_AGENT,MonitoringSession.agent(MonitoringSession.mode(c,MonitoringStore.get(c,job.optString("rule"))?.url ?: url),"Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"))
                         .putExtra(MonitoringRecordingService.EXTRA_REFERER,url)
-                        .putExtra(MonitoringRecordingService.EXTRA_COOKIES,android.webkit.CookieManager.getInstance().getCookie(result.video).orEmpty())
-                        .putExtra(MonitoringRecordingService.EXTRA_AUDIO_COOKIES,if(result.audio.isBlank()) "" else android.webkit.CookieManager.getInstance().getCookie(result.audio).orEmpty())
+                        .putExtra(MonitoringRecordingService.EXTRA_COOKIES,CleanWebsiteSession.cookies(result.video).orEmpty())
+                        .putExtra(MonitoringRecordingService.EXTRA_AUDIO_COOKIES,if(result.audio.isBlank()) "" else CleanWebsiteSession.cookies(result.audio).orEmpty())
                     if(source==null && YouTubeLivePolicy.videoId(url)!=null &&
                         result.video.substringBefore('?').endsWith(".m3u8",true) &&
                         (result.audio.isBlank() || result.audio.substringBefore('?').endsWith(".m3u8",true))) {
@@ -118,6 +121,7 @@ object MonitoringCoordinator {
                     ContextCompat.startForegroundService(c,request.putExtra(TransferQueue.JOB,transferId).putExtra(TransferQueue.LEASE,lease))
                 } else {
                     val request=Intent(c,MonitoringDownloadService::class.java).setAction(MonitoringDownloadService.ACTION_DOWNLOAD)
+                        .putExtra(CleanWebsiteSession.EXTRA,clean)
                         .putExtra(MonitoringDownloadService.EXTRA_URL,job.getString("url"))
                         .putExtra(MonitoringDownloadService.EXTRA_PRESET,MonitoringDownloadService.PRESET_BEST)
                     if(!TransferQueue.owns(c,transferId,lease)) return@execute
@@ -141,7 +145,7 @@ object MonitoringCoordinator {
                 MonitoringStore.log(c,"automatic attempt failed; job=$id; ${e.javaClass.simpleName}: ${e.message}")
                 MonitoringNotifications.discovery(c,id,"Monitoring needs your help",job.optString("name")+" — open Monitoring")
                 TransferQueue.complete(c,transferId,"Monitoring start needs attention: $explanation ${MonitoringStore.error(e)}","",false,lease)
-            }
+            } finally { CleanWebsiteSession.restore(previousClean) }
         }
     }
     /** Reuse the recorder's positive completion signal; user stops never reset a live session. */
@@ -189,6 +193,7 @@ object MonitoringCoordinator {
         val recovering=MonitoringBrowserRecoveryPolicy.reuse(job.optBoolean("live"),snapshot.running,
             snapshot.recording403RecoveryAvailable,job.getString("url"),snapshot.recordingPageUrl)
         return Intent(c,MonitoringBrowserSessionActivity::class.java).putExtra("monitor_job",id)
+            .putExtra(CleanWebsiteSession.EXTRA,job.optBoolean("cleanSession") || MonitoringStore.get(c,job.optString("rule"))?.cleanSession==true)
             .putExtra(TransferQueue.JOB,transfer?.optString("id").orEmpty())
             .putExtra(MonitoringBrowserSessionActivity.EXTRA_PAGE_URL,job.getString("url"))
             .putExtra(MonitoringBrowserSessionActivity.EXTRA_MODE,if(job.optBoolean("live")) MonitoringBrowserSessionActivity.MODE_RECORD else MonitoringBrowserSessionActivity.MODE_DOWNLOAD)

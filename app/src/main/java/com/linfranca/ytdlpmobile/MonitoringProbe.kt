@@ -42,7 +42,7 @@ class MonitoringProbe(private val c: Context, private val stopped: ()->Boolean =
         }
         val resolved=MonitoringLinks.resolve(c,vkRoot ?: r.url,stopped)
         val handler=MonitoringPolicy.handler(resolved)
-        log("probe started; rule=${r.id}; handler=$handler; kind=${if(live) "live" else "uploads"}; imported cookie file present=${cookieFile().isFile}")
+        log("probe started; rule=${r.id}; handler=$handler; kind=${if(live) "live" else "uploads"}; imported cookie file present=${cookieFile().isFile}; cleanSession=${CleanWebsiteSession.enabled()}; imported cookies used=${!CleanWebsiteSession.enabled() && cookieFile().isFile}")
         if(WebsiteSourceResolver.site(resolved)!=null) {
             try { return WebsiteHandlerBridge.monitoring(c,r.copy(url=resolved),live,stopped) }
             catch(e: java.util.concurrent.CancellationException) { throw e }
@@ -291,6 +291,7 @@ class MonitoringProbe(private val c: Context, private val stopped: ()->Boolean =
         if(flat) request.addOption("--flat-playlist") else request.addOption("--no-playlist")
         val jar=MonitoringAccess.cookieJar(c,url)
         if(jar!=null) request.addOption("--cookies",jar.absolutePath)
+        if(CleanWebsiteSession.enabled()) request.addOption("--no-cache-dir").addOption("--ignore-config")
         // The subprocess receives only a process-scoped cookie jar. No Cookie header is forwarded across domains.
         val deadline=java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
         val timeout=deadline.schedule({ runCatching { YoutubeDL.destroyProcessById(process) } },90,java.util.concurrent.TimeUnit.SECONDS)
@@ -298,7 +299,7 @@ class MonitoringProbe(private val c: Context, private val stopped: ()->Boolean =
             if(stopped()) runCatching { YoutubeDL.destroyProcessById(process) }
         },250,250,java.util.concurrent.TimeUnit.MILLISECONDS)
         var lastError=""
-        trace.event("extractor","event=start; flat=$flat; stderrSeparate=true; cookieJarAvailable=${jar!=null}")
+        trace.event("extractor","event=start; flat=$flat; stderrSeparate=true; cookieJarAvailable=${jar!=null}; cleanSession=${CleanWebsiteSession.enabled()}; cacheDisabled=${CleanWebsiteSession.enabled()}")
         val extractionStarted=android.os.SystemClock.elapsedRealtime()
         try {
             val response=YoutubeDL.execute(request,process,false) { _,_,line ->
@@ -342,7 +343,7 @@ class MonitoringProbe(private val c: Context, private val stopped: ()->Boolean =
                 if(kind !in setOf("access","verification","authentication","interaction","recognition","extractor")) throw e
                 trace.failure("direct-room-status",e)
                 beforeBrowser()
-                trace.step("browser-room-status","fallbackFrom=$kind; sharedSession=true; explicitRoomStateRequired=true") {
+                trace.step("browser-room-status","fallbackFrom=$kind; sharedSession=${!CleanWebsiteSession.enabled()}; explicitRoomStateRequired=true") {
                     MonitoringBuiltinBrowser.roomState(c,r.url,requestMode,stopped,r.id)
                 }
             }
@@ -383,6 +384,7 @@ class MonitoringProbe(private val c: Context, private val stopped: ()->Boolean =
         repeat(5) {
             check(!stopped()) { "Check canceled" }
             val connection=URL(target).openConnection() as HttpURLConnection
+                if(CleanWebsiteSession.enabled()) connection.useCaches=false
             try {
                 connection.connectTimeout=15000;connection.readTimeout=15000;connection.instanceFollowRedirects=false
                 connection.requestMethod=method
@@ -401,7 +403,7 @@ class MonitoringProbe(private val c: Context, private val stopped: ()->Boolean =
                 val code=connection.responseCode
                 if(URI(target).scheme=="https") {
                     connection.headerFields.entries.filter { it.key?.equals("Set-Cookie",true)==true }.flatMap { it.value.orEmpty() }
-                        .forEach { CookieManager.getInstance().setCookie(target,it) }
+                        .forEach { CleanWebsiteSession.accept(target,it) }
                     MonitoringSession.flush(c,"built-in monitoring response")
                 }
                 log("webpage/API request; host=${URI(target).host}; HTTP=$code; type=${connection.contentType}; cookie scoped lookup=${cookie.isNotBlank()}; directAgentPolicy=shared-browser-mode")

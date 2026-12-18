@@ -183,6 +183,7 @@ object TransferQueue {
             val discovery=MonitoringStore.jobs(c).find { it.optString("id")==j.optString("monitor") } ?: return
             request=Intent(c,DownloadService::class.java).setAction(DownloadService.ACTION_DOWNLOAD)
                 .putExtra(DownloadService.EXTRA_URL,discovery.getString("url")).putExtra(DownloadService.EXTRA_PRESET,DownloadService.PRESET_BEST)
+                .putExtra(CleanWebsiteSession.EXTRA,discovery.optBoolean("cleanSession") || MonitoringStore.get(c,discovery.optString("rule"))?.cleanSession==true)
         }
         val args=j.optJSONArray("arguments") ?: JSONArray()
         request.putStringArrayListExtra(DownloadService.EXTRA_ARGS,ArrayList((0 until args.length()).map { args.getString(it) }))

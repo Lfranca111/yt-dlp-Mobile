@@ -115,7 +115,7 @@ internal class RecordingEngine(owner: MediaTaskService, taskId: String) : MediaT
         }
         when (intent?.action) {
             ACTION_START -> if (!taskState.running) startRecording(intent)
-            ACTION_BROWSER_START -> startBrowserCapture()
+            ACTION_BROWSER_START -> startBrowserCapture(intent.getBooleanExtra(CleanWebsiteSession.EXTRA,false))
             ACTION_BROWSER_FINISH -> finishBrowserCapture()
             ACTION_STOP_SAVE -> if (browserCapture) requestBrowserStop() else stopRecording(save = true)
             ACTION_CANCEL -> if (browserCapture) cancelBrowserCapture() else stopRecording(save = false)
@@ -133,7 +133,7 @@ internal class RecordingEngine(owner: MediaTaskService, taskId: String) : MediaT
     private var browserCapture = false
     private var browserFinalizing = false
 
-    private fun startBrowserCapture() {
+    private fun startBrowserCapture(cleanSession: Boolean) {
         if (taskState.running) return
         browserCapture = true
         taskState.running = true
@@ -141,7 +141,7 @@ internal class RecordingEngine(owner: MediaTaskService, taskId: String) : MediaT
         taskState.progress = 0
         recordedMediaSeconds = 0L
         mediaProgressSeen = false
-        taskState.log = "Capturing the video element and its available audio track…"
+        taskState.log = "Capturing the video element and its available audio track…\nClean browser session=$cleanSession; browser media capture does not import saved cookies."
         startForeground(notificationId(NOTIFICATION_ID), notification("Recording browser video…"))
         TransferQueue.started(this,transferId,transferLease)
         update("Recording browser video • use Stop & save when finished")
@@ -245,6 +245,7 @@ internal class RecordingEngine(owner: MediaTaskService, taskId: String) : MediaT
         val userAgent = intent.getStringExtra(EXTRA_USER_AGENT).orEmpty()
         val headers = parseHeaders(intent.getStringExtra(EXTRA_HEADERS_JSON).orEmpty())
         val audioHeaders = parseHeaders(intent.getStringExtra(EXTRA_AUDIO_HEADERS_JSON).orEmpty())
+        val cleanSession = intent.getBooleanExtra(CleanWebsiteSession.EXTRA,false)
         val pageCookies = intent.getStringExtra(EXTRA_PAGE_COOKIES).orEmpty()
         val pageUserAgent = intent.getStringExtra(EXTRA_PAGE_USER_AGENT).orEmpty()
         val pageHeaders = WebpageAccessDiagnostic.pageHeaders(parseHeaders(intent.getStringExtra(EXTRA_PAGE_HEADERS_JSON).orEmpty()))
@@ -266,7 +267,7 @@ internal class RecordingEngine(owner: MediaTaskService, taskId: String) : MediaT
             else "paired FFmpeg; reason=separate audio URL supplied."
         taskState.log += "\n" + StreamDeliveryDiagnostics.describeUrl(url)
         taskState.log += "\n" + intent.getStringExtra(EXTRA_STREAM_DIAGNOSTICS).orEmpty().take(2000)
-        taskState.log += "\nSession access: cookies present=${cookies.isNotBlank()}, extra headers=${headers.size}; values omitted."
+        taskState.log += "\nSession access: cleanBrowser=$cleanSession; captured cookies present=${cookies.isNotBlank()}, extra headers=${headers.size}; values omitted."
         startedAt = SystemClock.elapsedRealtime()
         detailedLogFile = null
         update("Recording stream • 0s • 0 B")
@@ -325,7 +326,7 @@ internal class RecordingEngine(owner: MediaTaskService, taskId: String) : MediaT
                     customExtractorAttempt = true
                     val knownPage = android.net.Uri.parse(taskState.recordingPageUrl).host.orEmpty().lowercase(Locale.ROOT) in
                         setOf("stripchat.com", "www.stripchat.com", "xhamsterlive.com", "www.xhamsterlive.com")
-                    if (knownPage) verifyMouflonPublicSource(url, folder, pageUserAgent, pageCookies, pageHeaders)
+                    if (knownPage) verifyMouflonPublicSource(url, folder, pageUserAgent, pageCookies, pageHeaders,cleanSession)
                     else {
                         check(MouflonPlaylistResolver.observedMaster(url)) { "MOUFLON source was not observed in the browser. Play and detect again." }
                         recordSafeEvent("mouflon_compatible_source; browser master observed; page public-state verification unavailable; mapping and media validation required")
@@ -381,6 +382,7 @@ internal class RecordingEngine(owner: MediaTaskService, taskId: String) : MediaT
                         .addOption("--retries", 10)
                         .addOption("--fragment-retries", 10)
                         .addOption("-o", output.absolutePath)
+                    if(cleanSession) request.addOption("--ignore-config").addOption("--no-cache-dir")
                     if (customPlaylist) {
                         customExtractorAttempt = true
                         val pageHost = android.net.Uri.parse(extractorUrl).host.orEmpty().lowercase(Locale.ROOT)
@@ -572,7 +574,7 @@ internal class RecordingEngine(owner: MediaTaskService, taskId: String) : MediaT
     }
 
     private fun verifyMouflonPublicSource(master: String, folder: File, pageAgent: String,
-                                         pageCookie: String, pageHeaders: Map<String, String>) {
+                                         pageCookie: String, pageHeaders: Map<String, String>, cleanSession: Boolean) {
         val pluginRoot = File(folder, "extractor-compat")
         val plugin = File(pluginRoot, "mobile-public-state/yt_dlp_plugins/extractor/mobile_public_stream.py")
         plugin.parentFile?.mkdirs()
@@ -588,6 +590,7 @@ internal class RecordingEngine(owner: MediaTaskService, taskId: String) : MediaT
             .addOption("--skip-download").addOption("--no-check-formats")
             .addOption("--no-playlist").addOption("--socket-timeout", 10)
             .addOption("--retries", 2).addOption("--newline")
+        if(cleanSession) request.addOption("--ignore-config").addOption("--no-cache-dir")
         if (pageAgent.isNotBlank()) request.addOption("--user-agent", pageAgent)
         pageHeaders.forEach { (name, value) -> request.addOption("--add-headers", "$name:$value") }
         if (pageCookie.isNotBlank()) {
@@ -1643,7 +1646,8 @@ internal class RecordingEngine(owner: MediaTaskService, taskId: String) : MediaT
                             .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                             .putExtra(BrowserSessionActivity.EXTRA_PAGE_URL, taskState.recordingPageUrl)
                             .putExtra(BrowserSessionActivity.EXTRA_MODE, BrowserSessionActivity.MODE_RECORD)
-                            .putExtra(BrowserSessionActivity.EXTRA_RECOVERY, true),
+                            .putExtra(BrowserSessionActivity.EXTRA_RECOVERY, true)
+                            .putExtra(TransferQueue.JOB, taskId),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 }
             }

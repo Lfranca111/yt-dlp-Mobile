@@ -32,7 +32,7 @@ class MonitoringPage(private val activity: AppCompatActivity) {
         if(result.resultCode==Activity.RESULT_OK) result.data?.let { data ->
             val monitorJob = browserJob
             if (BrowserDownloadBatch.consume(activity, data) { batch ->
-                BrowserDownloadBatch.enqueue(activity, batch, monitorJob)
+                BrowserDownloadBatch.enqueue(activity, batch, monitorJob) { source -> BrowserDownloadBatch.request(activity,batch,source).putExtra(CleanWebsiteSession.EXTRA,data.getBooleanExtra(CleanWebsiteSession.EXTRA,false)) }
                 render()
             }) return@registerForActivityResult
             val url=data.getStringExtra(MonitoringBrowserSessionActivity.EXTRA_MEDIA_URL).orEmpty()
@@ -41,6 +41,7 @@ class MonitoringPage(private val activity: AppCompatActivity) {
                     .putExtra(MonitoringDownloadService.EXTRA_URL,url)
                     .putExtra(MonitoringDownloadService.EXTRA_PRESET,MonitoringDownloadService.PRESET_BEST)
                     .putExtra(MonitoringDownloadService.EXTRA_BROWSER_CAPTURED,true)
+                    .putExtra(CleanWebsiteSession.EXTRA,data.getBooleanExtra(CleanWebsiteSession.EXTRA,false))
                     .putExtra(MonitoringDownloadService.EXTRA_REFERER,data.getStringExtra(MonitoringBrowserSessionActivity.EXTRA_REFERER))
                     .putExtra(MonitoringDownloadService.EXTRA_COOKIES,data.getStringExtra(MonitoringBrowserSessionActivity.EXTRA_COOKIES))
                     .putExtra(MonitoringDownloadService.EXTRA_USER_AGENT,data.getStringExtra(MonitoringBrowserSessionActivity.EXTRA_USER_AGENT))
@@ -184,7 +185,7 @@ class MonitoringPage(private val activity: AppCompatActivity) {
                 activity.startActivity(Intent(activity,CustomSourceActivity::class.java).putExtra("source",r.customSource).putExtra("rule",r.id))
             })
             card.addView(text("${CustomSources.method(activity,r)} • ${r.mode} • ${if(r.automatic) "Download discovered items" else "Notify only"}\n${r.url}\nCheck every ${intervalLabel(r.interval)} • ${if(r.enabled) "Enabled" else "Paused"}\nLast: ${time(r.last)}\nNext: ${if(r.enabled) time(r.next) else "Paused"}\n${r.customState.optString("scheduleReason").let { if(it.isBlank()) "" else "$it\n" }}${r.status}"))
-            card.addView(button("Browser mode / Saved session settings") { sessionSettings(r) })
+            if(!r.cleanSession) card.addView(button("Browser mode / Saved session settings") { sessionSettings(r) })
             card.addView(button("Test link / Check now") { checkRule(r) })
             if(r.mode in setOf("live","both")) card.addView(button("Retry live stream in Browser Assist") {
                 runCatching { MonitoringCoordinator.browserForRule(activity,r) }.onSuccess { intent ->
@@ -194,7 +195,7 @@ class MonitoringPage(private val activity: AppCompatActivity) {
             })
             if(r.customSource.isNotBlank()) {
                 card.addView(text("Automatic checks try the channel extractor, HTML and browser rendering. Open browser manually if sign-in or verification is needed."))
-                card.addView(button("Open browser to check") { openCustom(r,true) })
+                if(!r.cleanSession) card.addView(button("Open browser to check") { openCustom(r,true) })
             }
             card.addView(button(if(r.enabled) "Pause monitoring" else "Resume monitoring") {
                 r.enabled=!r.enabled;r.generation=System.currentTimeMillis();r.next=0
@@ -202,13 +203,14 @@ class MonitoringPage(private val activity: AppCompatActivity) {
                 if(r.enabled) MonitoringScheduler.ensure(activity,r)
                 render()
             })
-            card.addView(button("Sign in / Inspect channel in Browser Assist") {
-                if(r.customSource.isNotBlank()) { openCustom(r,inspect=true);return@button }
+            if(r.cleanSession) card.addView(text("Clean checks: saved cookies and website storage excluded."))
+            card.addView(button(if(r.cleanSession) "Inspect channel in clean Browser Assist" else "Sign in / Inspect channel in Browser Assist") {
+                if(r.customSource.isNotBlank() && !r.cleanSession) { openCustom(r,inspect=true);return@button }
                 browserJob=""
                 browser.launch(Intent(activity,MonitoringBrowserSessionActivity::class.java)
                     .putExtra(MonitoringBrowserSessionActivity.EXTRA_PAGE_URL,r.url)
                     .putExtra(MonitoringBrowserSessionActivity.EXTRA_MODE,MonitoringBrowserSessionActivity.MODE_DOWNLOAD)
-                    .putExtra("monitor_signin_rule",r.id))
+                    .putExtra(CleanWebsiteSession.EXTRA,r.cleanSession).putExtra("monitor_signin_rule",if(r.cleanSession) "" else r.id))
             })
             val pending=r.customState.optJSONObject("pending")
             if(pending!=null && pending.length()>0) card.addView(button("Review uncertain uploads (${pending.length()})") { review(r) })
@@ -298,6 +300,8 @@ class MonitoringPage(private val activity: AppCompatActivity) {
         form.addView(text("Custom sources reuse a tested website layout. Enter this channel's URL above; selecting a source does not replace it. Different layouts may need their own setup."))
         val intervals=MonitoringPolicy.INTERVALS.toList()
         val interval=choice("Check every",intervals.map { intervalLabel(it) },intervals.indexOf(original?.interval ?: 15))
+        val clean=CheckBox(activity).apply { text="Do not use saved cookies or website data for this link";isChecked=original?.cleanSession ?: false;form.addView(this) }
+        form.addView(text("Each clean check starts without shared browser storage or imported cookies. Sites requiring sign-in may fail. This does not delete your saved login or affect other links."))
         val automatic=CheckBox(activity).apply { text="Automatically download / record when possible";isChecked=original?.automatic ?: false;form.addView(this) }
         form.addView(text("If a website or Android needs interaction, a notification opens this page so you can use Browser Assist. Allow notifications in Android settings. A long check interval can miss short broadcasts."))
         val window=CheckBox(activity).apply { text="Only check during an expected timeframe";isChecked=(original?.start ?: -1)>=0;form.addView(this) }
@@ -332,7 +336,7 @@ class MonitoringPage(private val activity: AppCompatActivity) {
                     if(changed) CustomSourceBinding.resetChannel(r)
                     r.customSource=selectedSource?.optString("id").orEmpty()
                     r.name=name.text.toString().trim().ifBlank { selectedSource?.optString("name") ?: MonitoringPolicy.handler(url) };r.url=url
-                    r.mode=modes[mode.selectedItemPosition];r.interval=intervals[interval.selectedItemPosition];r.automatic=automatic.isChecked
+                    r.mode=modes[mode.selectedItemPosition];r.interval=intervals[interval.selectedItemPosition];r.automatic=automatic.isChecked;r.cleanSession=clean.isChecked
                     r.days=selectedDays;r.start=if(window.isChecked) parseMinute(start.text.toString()) else -1
                     r.end=if(window.isChecked) parseMinute(end.text.toString()) else -1
                     r.generation=System.currentTimeMillis();r.next=0
@@ -341,7 +345,7 @@ class MonitoringPage(private val activity: AppCompatActivity) {
                         if(changed && original!=null) MonitoringCoordinator.channelChanged(activity,r.id)
                         MonitoringScheduler.cancel(activity,r.id);MonitoringStore.put(activity,r);MonitoringScheduler.ensure(activity,r)
                     } finally { MonitoringWorker.gate.unlock() }
-                    MonitoringStore.log(activity,"rule saved; rule=${r.id}; handler=${MonitoringPolicy.handler(url)}; mode=${r.mode}; interval=${r.interval}m; automatic=${r.automatic}")
+                    MonitoringStore.log(activity,"rule saved; rule=${r.id}; handler=${MonitoringPolicy.handler(url)}; mode=${r.mode}; interval=${r.interval}m; automatic=${r.automatic}; cleanSession=${r.cleanSession}")
                     dialog.dismiss();checkRule(r);render()
                 } catch(e: Exception) { toast(e.message ?: "Invalid monitoring settings") }
             }

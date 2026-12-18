@@ -14,7 +14,9 @@ internal class WebsiteSourceResolver(
     private val stopped: ()->Boolean = { false },
     private val log: (String)->Unit = {},
     private val playable: (String,String)->Boolean = { _,_->true },
-    private val browserPlayback: ((Media)->Media)? = null
+    private val browserPlayback: ((Media)->Media)? = null,
+    private val renderedH123Server: ((String,String,Int)->H123ServerConfig.Server?)? = null,
+    private val renderedH123Catalog: ((String)->List<Int>)? = null
 ) {
     data class Media(val page: String,val id: String,val title: String,val url: String,val referer: String,
         val subtitles: JSONObject = JSONObject(),val playerPage: String="",val playerSource: String="",val playerServer: Int=0,
@@ -162,10 +164,11 @@ internal class WebsiteSourceResolver(
         error("WCOStream media unavailable or server at capacity; yt-dlp/Browser Assist fallback required")
     }
     private fun h123(url: String): Media {
+        requestLimit=64
         val doc=page(url)
         val uri=URI(url);val parts=uri.path.trim('/').split('/')
         check(parts.firstOrNull() in setOf("movie","series","tv") && parts.size>=2) { "Choose a h123movies movie or episode for manual download" }
-        val ownScripts=doc.select("script[src]").map { it.absUrl("src") }.filter { URI(it).host==uri.host }.take(6)
+        val ownScripts=WebsitePageFingerprint.scripts(url,doc.outerHtml()).take(12)
         check(ownScripts.isNotEmpty()) { "h123movies page scripts missing" }
         // The site can move its page rules into a bundled script with an unrelated filename.
         // Inspect same-origin script text only; never execute the scripts or follow ad links.
@@ -178,19 +181,47 @@ internal class WebsiteSourceResolver(
         val episode=Regex("/episode-(\\d+)").find(uri.path)?.groupValues?.get(1) ?: query(url,"episode").ifBlank { "1" }
         check(season.matches(Regex("\\d+")) && episode.matches(Regex("\\d+"))) { "Invalid episode identity" }
         val suffix=if(tv) "tv/$id/$season/$episode" else "movie/$id"
-        val servers=H123ServerConfig.parse(config,suffix)
+        var servers=H123ServerConfig.parse(config,suffix)
+        val selection=query(url,"ydlp_server")
+        val requested=selection.toIntOrNull()
+        check(selection.isBlank() || selection=="auto" || requested!=null && requested in 1..999) { "Invalid selected website server" }
+        log("h123 website server mapping; requested=${requested ?: 0}; verifiedNumbers=${servers.joinToString(",") { it.number.toString() }.ifBlank { "none" }}; scripts=${ownScripts.size}; values omitted")
+        if(requested!=null && servers.none { it.number==requested } && H123RenderedServer.supports(url)) {
+            try {
+                renderedH123Server?.invoke(url,suffix,requested)?.let {
+                    log("h123 verified selected website control; server=$requested; provider="+URI(it.url).host+"; no substitution")
+                    servers=servers+it
+                }
+            } catch(e: CancellationException) { throw e }
+              catch(_: Exception) { log("h123 selected server control could not be verified; server=$requested") }
+        }
+        if(servers.isEmpty() && requested==null && renderedH123Catalog!=null) {
+            val exposed=renderedH123Catalog.invoke(url).distinct().filter { it in 1..999 }
+            log("h123 rendered catalog fallback; exposedNumbers=${exposed.joinToString(",").ifBlank { "none" }}; destinations must match content before use")
+            // Resolve lazily in the attempt loop so Automatic does not wait for every server first.
+            servers=exposed.map { H123ServerConfig.Server(it,"") }
+        }
         if(servers.isEmpty()) {
-            check(!Regex("""[1-6]\s*:\s*\{\s*movie\s*:""").containsMatchIn(config)) { "Website server configuration changed; no verified provider map" }
+            // Preserve the original native fallback only when its provider was actually exposed.
+            check(requested==null) { "Selected website server unavailable: not in the verified provider map" }
+            check(config.contains("https://moviesapi.to/")) { "Website server configuration changed; no verified provider map or current controls" }
+            check(!Regex("""[1-9][0-9]{0,2}\s*:\s*\{\s*movie\s*:""").containsMatchIn(config)) { "Website server configuration changed; no verified provider map" }
             log("h123 website server map unavailable; legacy native provider only; numbered mapping unverified")
             return h123Native(url,doc,id,tv,season,episode,suffix,config,0)
         }
-        val requested=query(url,"ydlp_server").toIntOrNull()
-        check(requested==null || servers.any { it.number==requested }) { "Selected website server unavailable" }
+        check(requested==null || servers.any { it.number==requested }) { "Selected website server unavailable: not in the verified provider map" }
         val candidates=if(requested==null) servers else servers.filter { it.number==requested }
         log("h123 website selection; mode=${if(requested==null) "automatic" else "explicit"}; requested=${requested ?: 0}; mappedServers=${servers.size}; mapping=website player configuration")
         var last: Exception?=null
-        for(server in candidates) {
+        for(candidateServer in candidates) {
             if(stopped()) throw CancellationException("Website handler canceled")
+            val server=if(candidateServer.url.isNotBlank()) candidateServer else {
+                try { renderedH123Server?.invoke(url,suffix,candidateServer.number) }
+                catch(e: CancellationException) { throw e }
+                catch(e: Exception) { last=e;log("h123 rendered destination unavailable; server=${candidateServer.number}; category=${WebsiteDownloadFailure.describe(e).kind}");null }
+            }
+            if(server==null) { log("h123 server skipped; server=${candidateServer.number}; no verified same-content destination");continue }
+            check(H123ServerConfig.matchesContent(server.url,suffix)) { "Player returned a different title identity" }
             log("h123 website server attempt; server=${server.number}; providerHost=${URI(server.url).host}; content=$suffix; other server substitution=${requested==null}")
             if(URI(server.url).host=="moviesapi.to") {
                 try { return h123Native(url,doc,id,tv,season,episode,suffix,config,server.number) }

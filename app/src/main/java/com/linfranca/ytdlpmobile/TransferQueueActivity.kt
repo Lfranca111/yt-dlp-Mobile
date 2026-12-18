@@ -16,7 +16,7 @@ class TransferQueueActivity : DisplayActivity() {
             if (BrowserDownloadBatch.consume(this, data) { batch ->
                 val monitor = TransferQueue.snapshot(this).find { it.optString("id") == retryJob }
                     ?.optString("monitor").orEmpty()
-                BrowserDownloadBatch.enqueue(this, batch, monitor)
+                BrowserDownloadBatch.enqueue(this, batch, monitor) { source -> BrowserDownloadBatch.request(this,batch,source).putExtra(CleanWebsiteSession.EXTRA,data.getBooleanExtra(CleanWebsiteSession.EXTRA,false)) }
             }) return@registerForActivityResult
             val url=data.getStringExtra(BrowserSessionActivity.EXTRA_MEDIA_URL).orEmpty()
             if(url.isNotBlank()) {
@@ -26,6 +26,7 @@ class TransferQueueActivity : DisplayActivity() {
                     .setAction(if(monitor.isBlank()) DownloadService.ACTION_DOWNLOAD else MonitoringDownloadService.ACTION_DOWNLOAD)
                     .putExtra(DownloadService.EXTRA_URL,url).putExtra(DownloadService.EXTRA_PRESET,DownloadService.PRESET_BEST)
                     .putExtra(DownloadService.EXTRA_BROWSER_CAPTURED,true)
+                    .putExtra(CleanWebsiteSession.EXTRA,data.getBooleanExtra(CleanWebsiteSession.EXTRA,false))
                     .putExtra(DownloadService.EXTRA_REFERER,data.getStringExtra(BrowserSessionActivity.EXTRA_REFERER))
                     .putExtra(DownloadService.EXTRA_COOKIES,data.getStringExtra(BrowserSessionActivity.EXTRA_COOKIES))
                     .putExtra(DownloadService.EXTRA_USER_AGENT,data.getStringExtra(BrowserSessionActivity.EXTRA_USER_AGENT))
@@ -152,6 +153,7 @@ class TransferQueueActivity : DisplayActivity() {
                     val browser=if(monitor.isNotBlank()) MonitoringCoordinator.browser(this,monitor) else Intent(this,BrowserSessionActivity::class.java)
                         .putExtra(BrowserSessionActivity.EXTRA_PAGE_URL,request.getStringExtra(RecordingService.EXTRA_PAGE_URL).orEmpty().ifBlank { request.getStringExtra(DownloadService.EXTRA_REFERER).orEmpty().ifBlank { request.getStringExtra(DownloadService.EXTRA_URL).orEmpty() } })
                         .putExtra(BrowserSessionActivity.EXTRA_MODE,if(j.optBoolean("live")) BrowserSessionActivity.MODE_RECORD else BrowserSessionActivity.MODE_DOWNLOAD)
+                        .putExtra(CleanWebsiteSession.EXTRA,request.getBooleanExtra(CleanWebsiteSession.EXTRA,false))
                     if(browser!=null) { browserJob=id;this.browser.launch(browser) }
                 }
             }

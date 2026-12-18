@@ -151,6 +151,10 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
         }
     }
 
+    private lateinit var cleanProfile: CleanWebsiteSession.Profile
+    private var browserInitFailed=false
+    private var subresourceErrorsLogged=0
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -164,6 +168,15 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
             finish()
             return
         }
+        cleanProfile = CleanWebsiteSession.Profile(this, intent.getBooleanExtra(CleanWebsiteSession.EXTRA,false))
+        try { cleanProfile.attach(binding.webView) } catch(e: Exception) {
+            browserInitFailed=true
+            val warning=if(!CleanWebsiteSession.supported()) CleanWebsiteSession.UNAVAILABLE else "Clean browser initialization failed ("+e.javaClass.simpleName+"); no shared session used."
+            MonitoringStore.log(this,warning)
+            android.widget.Toast.makeText(this,warning,android.widget.Toast.LENGTH_LONG).show()
+            finish();return
+        }
+        MonitoringStore.log(this,"Browser Assist session started; clean=${cleanProfile.isolated}; host=${android.net.Uri.parse(pageUrl).host}; values omitted")
         if (mode == MODE_RECORD) {
             ContextCompat.registerReceiver(this, refreshReceiver,
                 IntentFilter(MonitoringRecordingService.ACTION_BROWSER_REFRESH_REQUEST), ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -183,7 +196,7 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
             binding.audioDelayInput.setText(String.format(Locale.US, "%.2f", savedMs / 1000.0))
         }
 
-        CookieManager.getInstance().apply {
+        cleanProfile.cookies.apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(binding.webView, true)
         }
@@ -199,7 +212,7 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
         val sourceUrl=sourceRule?.url ?: pageUrl
         val savedMode=sourceRule?.takeIf { it.customSource.isNotBlank() }?.let { runCatching { CustomSources.source(this,it).optString("browserMode","mobile") }.getOrNull() } ?: MonitoringSession.mode(this,sourceUrl)
         MonitoringSession.apply(binding.webView,savedMode)
-        MonitoringSession.save(this,pageUrl,savedMode,MonitoringSession.marker(this,pageUrl))
+        if(!cleanProfile.isolated) MonitoringSession.save(this,pageUrl,savedMode,MonitoringSession.marker(this,pageUrl))
         BrowserCookieInterception.enable(binding.webView.settings)
         BrowserPageZoom.install(binding.webView,binding.browserZoomInButton,
             binding.browserZoomOutButton,binding.browserResetZoomButton)
@@ -235,7 +248,7 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
             }
         }
         if(mode==MODE_DOWNLOAD) downloadDiscovery=BrowserDownloadDiscovery(this,binding.webView,pageUrl,
-            status={ binding.browserStatus.text=it },completed={ setResult(Activity.RESULT_OK,it);finish() })
+            status={ binding.browserStatus.text=it },completed={ setResult(Activity.RESULT_OK,it.putExtra(CleanWebsiteSession.EXTRA,cleanProfile.isolated));finish() }, cookieManager=cleanProfile.cookies)
         binding.webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 if (handleAppLink(request)) return true
@@ -281,7 +294,7 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
                             .filterKeys { it.lowercase() in SAFE_CAPTURED_HEADERS }
                         if (mode == MODE_RECORD && MouflonPlaylistResolver.observe(candidate, headers +
                                 mapOf("Cookie" to (headers.entries.firstOrNull { it.key.equals("cookie", true) }?.value
-                                    ?: CookieManager.getInstance().getCookie(candidate).orEmpty())))) {
+                                    ?: cleanProfile.cookies.getCookie(candidate).orEmpty())))) {
                             if (nativeRecordingActive) binding.webView.post {
                                 recordBrowserEvent("mouflon_browser_request_observed",
                                     if (path.endsWith(".m3u8")) "playlist request; values omitted" else "segment/init request; values omitted")
@@ -307,6 +320,7 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 downloadDiscovery?.navigation()
                 mainPageHttpError = null
+                subresourceErrorsLogged=0
                 pageLoadObservation = "navigation started; result not yet observed"
                 super.onPageStarted(view, url, favicon)
             }
@@ -314,8 +328,14 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
             override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, response: android.webkit.WebResourceResponse?) {
                 if (request?.isForMainFrame == true) {
                     mainPageHttpError = response?.statusCode
+                    val warning=CleanWebsiteSession.httpWarning(response?.statusCode ?: 0,cleanProfile.isolated)
+                    binding.browserStatus.text=warning
+                    MonitoringStore.log(this@MonitoringBrowserSessionActivity, "Browser Assist main-frame HTTP; clean=${cleanProfile.isolated}; host=${request.url.host}; $warning")
                     pageLoadObservation = "main-frame HTTP error=${response?.statusCode}; page rendering not verified"
                     if (nativeRecordingActive) recordBrowserEvent("browser_page_http_error", "HTTP=${response?.statusCode}")
+                }
+                if(request?.isForMainFrame==false && (response?.statusCode ?: 0) in setOf(401,403,429,500,502,503) && subresourceErrorsLogged++<12) {
+                    MonitoringStore.log(this@MonitoringBrowserSessionActivity,"Browser Assist subresource HTTP; status=${response?.statusCode}; host=${request.url.host}; media=${MediaUrlClassifier.isDirectMediaUrl(request.url.toString())}; clean=${cleanProfile.isolated}; not proof of page failure")
                 }
                 super.onReceivedHttpError(view, request, response)
             }
@@ -323,13 +343,16 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
                 if (request?.isForMainFrame == true) {
                     mainPageHttpError = -1
+                    val warning=CleanWebsiteSession.networkWarning(error?.errorCode ?: 0)
+                    binding.browserStatus.text=warning
+                    MonitoringStore.log(this@MonitoringBrowserSessionActivity, "Browser Assist main-frame network failure; clean=${cleanProfile.isolated}; host=${request.url.host}; $warning")
                     pageLoadObservation = "main-frame network error=${error?.errorCode}"
                 }
                 super.onReceivedError(view, request, error)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                view?.let { MonitoringSession.observePage(it,"browser-page-finished") }
+                view?.let { if(!cleanProfile.isolated) MonitoringSession.observePage(it,"browser-page-finished") }
                 if (mainPageHttpError == null) browserNavigation.pageVisible(url)
                 downloadDiscovery?.ready()
                 MonitoringSession.flush(this@MonitoringBrowserSessionActivity,"monitoring browser page finished")
@@ -341,10 +364,22 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
                     return
                 }
                 if (captureActive || nativeRecordingActive || nativeRecordingCompleted) return
+                if(mainPageHttpError != null) return
+                val completedUrl=url
+                view?.let { browser ->
+                    val script=runCatching { assets.open("monitoring/interaction-state.js").bufferedReader().use { it.readText() } }.getOrNull()
+                    if(script!=null) browser.evaluateJavascript(script) { raw ->
+                        val gate=runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull()
+                        if(gate in setOf("age","agreement","login","verification") && browser.url==completedUrl && mainPageHttpError==null && !nativeRecordingActive && !captureActive) {
+                            MonitoringStore.log(this@MonitoringBrowserSessionActivity,"Browser Assist page interaction detected; gate=$gate; clean=${cleanProfile.isolated}; HTTP success does not establish usable media")
+                            binding.browserStatus.text=MonitoringInteractionPolicy.message(gate.orEmpty())+if(cleanProfile.isolated) " Clean session active." else " Try Clean Browser Assist if the same page works in Chrome."
+                        }
+                    }
+                }
                 binding.browserStatus.text = when {
                     appLinkBlocked -> BrowserWebNavigation.APP_LINK_BLOCKED
                     mode == MODE_RECORD -> "Play and unmute the actual video, then tap Find stream & record."
-                    else -> "Play the video briefly, then tap Detect and download."
+                    else -> (if(cleanProfile.isolated) "Clean session active. " else "")+"Play the video briefly, then tap Detect and download."
                 }
             }
         }
@@ -415,7 +450,7 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
         if (!signInRule.isNullOrBlank()) {
             binding.useMediaButton.text = "Save session & check again"
             binding.useMediaButton.setOnClickListener {
-                CookieManager.getInstance().flush()
+                cleanProfile.cookies.flush()
                 MonitoringStore.get(this, signInRule)?.let { MonitoringScheduler.checkNow(this, it) }
                 MonitoringStore.log(this, "user saved browser login session; rule=$signInRule; values omitted")
                 finish()
@@ -506,7 +541,7 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
             binding.useMediaButton.isEnabled = false
             binding.browserStatus.text = "Checking the selected playlist for audio…"
             val userAgent = binding.webView.settings.userAgentString
-            val playlistCookie = primary?.let { CookieManager.getInstance().getCookie(it.url).orEmpty() }.orEmpty()
+            val playlistCookie = primary?.let { cleanProfile.cookies.getCookie(it.url).orEmpty() }.orEmpty()
             lifecycleScope.launch {
                 val inspection = if (primary != null && MediaUrlClassifier.isContinuousManifest(primary.url)) {
                     withContext(Dispatchers.IO) { inspectRecordingPlaylist(primary, currentPage, userAgent, playlistCookie) }
@@ -587,7 +622,7 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
         // to the URL that the recorder will actually request.
         fun cookies(url: String, candidate: MediaCandidate?): String =
             candidate?.takeIf { it.url == url }?.header("cookie").orEmpty().ifBlank {
-                CookieManager.getInstance().getCookie(url).orEmpty()
+                cleanProfile.cookies.getCookie(url).orEmpty()
             }
         val videoCandidate = mediaCandidates[video]?.takeIf {
             System.currentTimeMillis() - it.capturedAtMs < 30_000L
@@ -598,7 +633,8 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
             putExtra(MonitoringRecordingService.EXTRA_URL, video)
             val originalPage = binding.webView.url?.takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: pageUrl
             putExtra(MonitoringRecordingService.EXTRA_PAGE_URL, originalPage)
-            putExtra(MonitoringRecordingService.EXTRA_PAGE_COOKIES, CookieManager.getInstance().getCookie(originalPage).orEmpty())
+            putExtra(CleanWebsiteSession.EXTRA,cleanProfile.isolated)
+            putExtra(MonitoringRecordingService.EXTRA_PAGE_COOKIES, cleanProfile.cookies.getCookie(originalPage).orEmpty())
             putExtra(MonitoringRecordingService.EXTRA_PAGE_USER_AGENT, binding.webView.settings.userAgentString)
             val capturedPageHeaders = if (WebpageAccessDiagnostic.sameOrigin(pageRequestUrl, originalPage)) pageRequestHeaders else emptyMap()
             putExtra(MonitoringRecordingService.EXTRA_PAGE_HEADERS_JSON, JSONObject(WebpageAccessDiagnostic.pageHeaders(capturedPageHeaders)).toString())
@@ -769,7 +805,7 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
             val agent = binding.webView.settings.userAgentString
             val page = binding.webView.url ?: pageUrl
             val cookie = candidate.header("cookie").ifBlank {
-                CookieManager.getInstance().getCookie(candidate.url).orEmpty()
+                cleanProfile.cookies.getCookie(candidate.url).orEmpty()
             }
             val verifiedCandidate = candidate.copy(headers = candidate.headers + mapOf(
                 "Cookie" to cookie, "User-Agent" to candidate.header("user-agent").ifBlank { agent },
@@ -810,7 +846,7 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
             return false
         }
         val cookie = candidate.header("cookie").ifBlank {
-            CookieManager.getInstance().getCookie(candidate.url).orEmpty()
+            cleanProfile.cookies.getCookie(candidate.url).orEmpty()
         }
         val headers = candidate.headers.filterKeys { !it.equals("cookie", true) }
         // LL-HLS sequence/part directives change every poll; they are not a
@@ -1039,6 +1075,7 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
 
     override fun onResume() {
         super.onResume()
+        if(browserInitFailed || !::cleanProfile.isInitialized) return
         MonitoringTaskState.browserResumed = true
         if (intent.getBooleanExtra(EXTRA_RECOVERY, false) &&
             binding.streamRecoveryControls.visibility != View.VISIBLE) enterRecovery()
@@ -1046,8 +1083,9 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
     }
 
     override fun onPause() {
-        MonitoringSession.flush(this,"browser leaving foreground; agreement/session state retained")
-        MonitoringSession.observePage(binding.webView,"browser-leaving")
+        if(browserInitFailed || !::cleanProfile.isInitialized) { super.onPause();return }
+        if(!cleanProfile.isolated) MonitoringSession.flush(this,"browser leaving foreground; agreement/session state retained")
+        if(!cleanProfile.isolated) MonitoringSession.observePage(binding.webView,"browser-leaving")
         MonitoringTaskState.browserResumed = false
         super.onPause()
     }
@@ -1060,6 +1098,7 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
     }
 
     override fun onDestroy() {
+        if(browserInitFailed) { binding.webView.destroy();cleanProfile.close();super.onDestroy();return }
         downloadDiscovery?.close()
         if(captureLease.isNotBlank() && TransferQueue.jobs(this).find { it.optString("id")==captureLease }?.optString("state")=="reserved")
             TransferQueue.complete(this,captureLease,"Browser capture setup canceled","",false,captureAttempt)
@@ -1078,6 +1117,7 @@ class MonitoringBrowserSessionActivity : DisplayActivity() {
             removeAllViews()
             destroy()
         }
+        if(::cleanProfile.isInitialized) cleanProfile.close()
         super.onDestroy()
     }
 

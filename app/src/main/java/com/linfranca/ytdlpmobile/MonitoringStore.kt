@@ -18,14 +18,14 @@ data class MonitoringRule(
     var status: String = "Waiting for first check", var failures: Int = 0,
     var baseline: Boolean = false, var seen: MutableSet<String> = linkedSetOf(),
     var liveSession: String = "", var offlineChecks: Int = 0, var notified: String = "",
-    var customSource: String = "", var customState: JSONObject = JSONObject()
+    var customSource: String = "", var customState: JSONObject = JSONObject(), var cleanSession: Boolean = false
 ) {
     fun json() = JSONObject().put("id", id).put("name", name).put("url", url).put("mode", mode)
         .put("automatic", automatic).put("interval", interval).put("enabled", enabled).put("zone", zone)
         .put("start", start).put("end", end).put("days", JSONArray(days.toList())).put("generation", generation)
         .put("next", next).put("last", last).put("status", status).put("failures", failures)
         .put("baseline", baseline).put("seen", JSONArray(seen.toList())).put("liveSession", liveSession)
-        .put("offlineChecks", offlineChecks).put("notified", notified).put("customSource",customSource).put("customState",customState)
+        .put("offlineChecks", offlineChecks).put("notified", notified).put("customSource",customSource).put("customState",customState).put("cleanSession",cleanSession)
     companion object {
         fun from(j: JSONObject) = MonitoringRule(j.getString("id"), j.getString("name"), j.getString("url"),
             j.optString("mode", "uploads"), j.optBoolean("automatic"), j.optInt("interval",15),
@@ -33,7 +33,7 @@ data class MonitoringRule(
             j.optInt("start",-1), j.optInt("end",-1), ints(j.optJSONArray("days")),
             j.optLong("generation"), j.optLong("next"), j.optLong("last"), j.optString("status"),
             j.optInt("failures"), j.optBoolean("baseline"), strings(j.optJSONArray("seen")).toMutableSet(),
-            j.optString("liveSession"), j.optInt("offlineChecks"), j.optString("notified"), j.optString("customSource"),j.optJSONObject("customState") ?: JSONObject())
+            j.optString("liveSession"), j.optInt("offlineChecks"), j.optString("notified"), j.optString("customSource"),j.optJSONObject("customState") ?: JSONObject(),j.optBoolean("cleanSession",false))
         private fun ints(a: JSONArray?) = if(a == null) (1..7).toSet() else (0 until a.length()).map { a.getInt(it) }.toSet()
         private fun strings(a: JSONArray?) = if(a == null) emptyList() else (0 until a.length()).map { a.getString(it) }
     }
@@ -90,7 +90,7 @@ object MonitoringStore {
         list.find { it.optString("key")==key }?.let { return it.getString("id") }
         val job=JSONObject().put("id",UUID.randomUUID().toString()).put("key",key).put("rule",r.id)
             .put("name",r.name).put("title",item.title).put("url",item.url).put("item",item.id).put("live",live)
-            .put("state",if(r.automatic) "pending" else "notify").put("created",System.currentTimeMillis())
+            .put("cleanSession",r.cleanSession).put("state",if(r.automatic) "pending" else "notify").put("created",System.currentTimeMillis())
             .put("detail",if(r.automatic) "Waiting for automatic attempt" else "Notification only; tap Start")
         list.add(job); j.put("jobs",JSONArray(list));save(c,j)
         log(c,"discovery persisted; kind=${if(live) "live" else "upload"}; rule=${r.id}; job=${job.getString("id")}")

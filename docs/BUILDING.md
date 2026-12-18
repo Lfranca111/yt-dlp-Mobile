@@ -1,30 +1,41 @@
 # Building yt-dlp Mobile
 
-## 1.0.87 release additions
+## 1.0.92 release update
 
-This section applies to **1.0.87**, consolidating **1.0.75–1.0.87** over **1.0.74**. The earlier build notes remain below as their original snapshot. The reviewed 1.0.87 application Gradle file declares the following release values.
+This update covers the development work after **1.0.87**, including 1.0.88–1.0.90 compatibility changes, the diagnostics/clean-session work grouped under 1.0.91, and 1.0.92 dynamic server discovery. Earlier test statements retain their historical scope.
 
-~~~kotlin
-versionCode = 146
-versionName = "1.0.87"
-~~~
+The supplied **yt-dlp-Mobile-v1.0.92-changed-files-from-v1.0.91.zip** updates **app/build.gradle.kts** to:
+
+```kotlin
+versionCode = 151
+versionName = "1.0.92"
+```
+
+Use a higher versionCode if 151 or greater has already been distributed. A version change alone does not apply source changes. Build and inspect the complete merged project and the actual APK.
 
 ### Source patch sequence and documentation placement
 
-Start with a complete 1.0.74 checkout and merge each applicable changed-files patch in order through 1.0.87, or use a complete checkout already containing those changes. The 1.0.87 patch is incremental over 1.0.86. The latest reviewed package is **yt-dlp-Mobile-v1.0.87-changed-files-from-v1.0.86(2).zip**, whose notes specify the strict 1.0.86 base. Changing only the version fields does not add earlier source changes.
+Start from a complete project containing 1.0.87, then merge the applicable 1.0.88–1.0.90 compatibility changes, Browser Assist diagnostics and revised clean-session update grouped under 1.0.91. Then apply the 1.0.92 changed/new-files ZIP over that complete 1.0.91 base, at the repository root. Compare overlapping files against the intended base before replacing them; package names alone do not establish that all changes coexist.
 
-The sequence adds recording/AstalaVR changes, larger collection images, Save post/export history, X/Facebook text selection, PDF appending and popup blocking. Keep all new classes, assets and dependencies when merging.
+| Package layout | Destination |
+| --- | --- |
+| Numbered compatibility patches containing app/src/... and app/build.gradle.kts | Repository root |
+| Browser Assist diagnostics patch containing app/src/... | Repository root |
+| 1.0.92 ZIP containing app/... and UPDATE-1.0.92.md | Repository root |
+| Revised clean-session patch containing src/main/... | app/ directory, producing app/src/main/... |
+| Documentation files | Locations listed below |
 
-Merge this documentation package at the repository root.
+Keep the complete project's wrapper, dependencies, runtime assets and earlier features. Do not delete the app directory or extract app-relative src/main files into a new repository-root src directory. Check that the final browsers contain both the cookie-error diagnostics and clean-session changes; do not assume replacing an overlapping file preserves both.
 
 | File | Repository location |
 | --- | --- |
-| README.md | README.md |
+| README.md, when updated separately | README.md |
 | CHANGELOG.md | CHANGELOG.md |
 | USER_GUIDE.md | docs/USER_GUIDE.md |
 | BUILDING.md | docs/BUILDING.md |
+| THIRD_PARTY_NOTICES.md | THIRD_PARTY_NOTICES.md |
 
-New release sections appear before the existing paragraphs, feature tables and historical examples. Follow the 1.0.87 values above for the current release.
+Use one canonical User Guide. Retain the existing 1.0.87 additions when merging. Do not publish both as competing guides or create filenames such as USER_GUIDE (2).md or CHANGELOG (2).md. Review any existing root-level USER_GUIDE.md and README links before removing or redirecting it; do not delete unique content blindly.
 
 ### New dependency and runtime assets
 
@@ -40,25 +51,29 @@ Save post requires the updated **PostTextContent.kt**, **PostTextExport.kt**, **
 
 Popup blocking also updates **MonitoringBrowserSessionActivity.kt**, **CustomSourceActivity.kt** and **MonitoringPageRenderer.kt**. Apply the entire patch set so all embedded-browser routes receive it.
 
+For 1.0.88–1.0.92, keep the new helper classes with their callers: SubtitleLanguagePresets, WatchPageIdentity, H123ServerConfig, AniModernCatalog, H123RenderedServer, BrowserCookiePageDiagnostic and CleanWebsiteSession. Merge the corresponding selector, renderer, resolver, validator, task-handoff and monitoring changes as a coherent update. The reviewed clean-session ZIP is not proof that the earlier separate diagnostics class is also present.
+
+The reviewed app configuration includes AndroidX WebKit 1.15.0, WorkManager 2.10.1, Jsoup 1.18.3 and PdfBox-Android 2.0.27.0. Keep the resolved dependencies required by the source. Clean profiles use AndroidX WebKit multi-profile APIs and require runtime WebView support; the declared library version alone does not guarantee support on a device. No new third-party dependency is established solely by adding the clean-session helper.
+
 ### Verification for the new release
 
-Run the Gradle checks described below on the fully merged 1.0.87 project. Inspect the signing identity, version, required assets and native libraries in the exact APK intended for distribution.
+Run the documented Gradle build, unit and lint checks on the complete merged **1.0.92** source. Inspect the exact APK's version, signing identity, assets and native libraries. Report actual results and failures with the tested revision; do not infer passing checks from the existence of tests or earlier release results.
 
-The patches include JVM extraction fixtures such as **PostSiteSupportTest**, **PostManualFallbackTest** and **PostClickableBodyTest**. Include them in the normal unit suite when present.
+Retain and run the existing Save post, popup, recording, collection and PDF tests. The historical post-text fixture command remains:
 
-The later patches supply a browser fixture runner requiring Python Playwright and Chromium. It exercises production capture/selection JavaScript using intercepted fixture HTML.
-
-~~~bash
+```bash
 python tests/post-text-browser-fixtures.py
-~~~
+```
 
-The runner uses **CHROMIUM** when set, otherwise **/usr/bin/chromium**. Passing these fixtures checks their specific assertions rather than every live site layout/account state.
+Run the added compatibility fixtures where present, including GenericPageEvidenceTest, SubtitleLanguagePresetsTest, WebsiteCompatibilityAdditionsTest, CurrentPlayerCatalogTest and DynamicWebsiteServersTest. Retain the minimal public fixture at app/src/test/resources/h123/current-server-config.js. The 1.0.92 tests require that resource; do not package captured cookies, full HARs or private logs as fixtures. Check test-runtime prerequisites against the actual project rather than adding fixture tools to APK dependencies.
 
-On a device, test TXT/HTML saving and opening from history, expanded Facebook text, Reel-caption review, X identity matching/manual review, page selection with the editor dismissed, popup blocking, recording through Stop & save, collection page order and PDF appending to a copy.
+On an emulator/device, test current AniWaves and h123 pages with more than one offered server, explicit audio/server choices, legacy paths and Browser Assist. Confirm saved media has playable video/audio; label a deliberately shortened download as partial evidence rather than full-title completion. Test unmapped-server, DNS, access and local-finalization failures separately.
 
-Historical focused test counts are recorded in the [1.0.87 changelog](../CHANGELOG.md#1087--release-target). This documentation-only update adds no new full-build, lint, signed-APK or end-to-end mobile validation result. The earlier 1.0.71/1.0.74 test statements below retain their original scope.
+For clean sessions, verify normal saved-session reuse with the option off; isolation with it on; Main download and recording handoff; monitoring Add/Edit, Check now, browser inspection and resulting task policy; preservation of another normal session/rule; unsupported-WebView behavior; cleanup on close/restart; and the Google cookie-error diagnostic in both browser surfaces.
 
-This guide covers the **1.0.74 release target**, following the 1.0.63 public baseline. Use the checked-in Gradle configuration as the authority for exact versions.
+The separate 1.0.92 focused results are recorded below; these release instructions do not establish additional tests as passed. Historical 1.0.71/1.0.74/1.0.87 evidence remains historical. Successful local-phone reports should be retained with their tested workflow and version, alongside separate automated/host/emulator evidence.
+
+This guide covers the **1.0.92 update**. Earlier release/test records below are historical. Use the checked-in Gradle configuration and the built APK as the authority for actual version values.
 
 ## Required project files
 
@@ -86,9 +101,11 @@ Keep the Gradle wrapper JAR and properties file. Merge the documentation ZIP at 
 
 ### Changed-files updates
 
-Development source-update ZIPs contain only changed/new files. Apply them in order over the complete version stated in the patch README. Merge/replace matching files; do not delete the app folder or treat an incremental ZIP as a complete checkout. The 1.0.74 changed-files patch expects the complete 1.0.73 project. For an earlier install, use a complete source checkout of the intended version or apply the matching incremental updates in order. A public APK update does not require users to install each intermediate version.
+Development update ZIPs should contain only files changed or added against the explicitly stated base. Each package should identify that base and whether its paths are relative to the repository root or app/. Do not include untouched files merely to make the update look complete, and do not treat a changed-files ZIP as a full source checkout.
 
-Keep a backup or commit before applying a patch. Compare the final source against the intended base and build the merged project, not just the ZIP contents.
+Merge matching paths over the complete expected project. Keep a backup or commit first. Compare overlapping changes before replacement and retain all earlier features, new classes, assets and dependencies. An APK user can update directly to a compatible newer signed APK; they do not need to install each development source patch.
+
+The revised clean-session ZIP uses app-relative src/main/... paths. Its presence does not update app/build.gradle.kts. Verify the actual merged diff and release version separately. Do not commit generated release outputs, Python caches, cookies or signing secrets.
 
 ## Build environment
 
@@ -102,6 +119,8 @@ Keep a backup or commit before applying a patch. Compare the final source agains
 The app source reviewed here specifies minimum SDK 29, compile/target SDK 35, Java/Kotlin JVM target 17 and ABI filters `arm64-v8a`, `armeabi-v7a`, and `x86_64`. The earlier repository documentation recorded Android Gradle Plugin 8.7.3, Gradle 8.9 and Kotlin plugin 2.1.0; read the actual root plugin files and `gradle-wrapper.properties` for the project's current values. Do not overwrite a newer working configuration to match an older documentation snapshot or a temporary validation environment.
 
 The ARM64 overlay itself ships a prebuilt library and does not introduce an NDK requirement for that binary. The full app's existing C++ runtime packaging task does require the NDK.
+
+For clean-browser runtime tests, use an Android System WebView implementation supporting MULTI_PROFILE. Test unsupported devices as well: an explicit unavailable result is required instead of automatic shared-profile reuse. Isolation is a runtime capability separate from the app's Android minimum SDK.
 
 ## Open and build
 
@@ -130,20 +149,30 @@ Unit tests do not substitute for WebView login, recording, SAF file access, them
 
 Some network fixtures use `jdk.httpserver`. The Gradle configuration makes that API available to unit-test compilation without adding it to the Android app. Use a full JDK 17 that includes its module files.
 
+### 1.0.92 focused validation and remaining checks
+
+Twenty-one focused JUnit tests passed in a desktop Kotlin harness using production parser/fingerprint/resolver sources and limited facades for unrelated Android/rendering/logging/native dependencies. The supplied configuration fixture verifies six captured mappings without a moviesapi.to requirement; other tests cover changed domains/path prefixes/numbers, content identity, explicit versus Automatic behavior, rendered fallback, module-preloaded scripts and cancellation. All eight injected-script boolean variants passed Node syntax checks. The original AniWaves, WCOStream and h123 native method bodies were compared with the reviewed base and are unchanged.
+
+These results do not establish a full Android build, actual WebView callbacks, real-provider playback or a final signed-device result. The available full GitHub project inspected during the patch work still declared 1.0.87; the source patch was assembled against the reviewed later updates. Build your complete merged 1.0.92 project and test its exact APK.
+
+Extend release checks to a compatible moved h123-family domain, a newly declared provider, a server beyond six, static-map and rendered-only recovery, explicit failure without substitution, wrong movie/episode rejection, current subtitle/audio choices, normal/clean sessions and a previously working legacy route. Verify playable media with audio and expected duration. A deliberately shortened test is partial evidence, not proof of full-title completion.
+
 ### What development validation establishes
 
 The full debug build and canonical unit suite passed on 1.0.71 (651 passed, two skipped). Later patches had focused source checks; 1.0.74 passed 22 focused tests and a host VK replay decode. A full Android build, unit suite and lint run for the final release revision, and checks of the exact signed APK, remain separate. See the [website coverage tables](USER_GUIDE.md#website-support-and-dedicated-handlers) for test evidence and limitations.
 
+For 1.0.92, record source/fixture checks, builds, unit/lint runs, emulator results and signed-phone results separately. Preserve the user's successful manual mobile testing statements without extending them to every current server, website layout or monitoring workflow. The reported cache/data-reset workaround is one observed device result; it does not prove the root cause or universal recovery. Do not publish requested tests as completed tests.
+
 ## Version and launcher icon
 
-In `app/build.gradle.kts`, the **1.0.74 release target** is:
+The supplied 1.0.92 patch sets these fields in **app/build.gradle.kts**:
 
 ```kotlin
-versionCode = 133
-versionName = "1.0.74"
+versionCode = 151
+versionName = "1.0.92"
 ```
 
-Check this code against builds already distributed to the intended audience. Android updates also depend on the application ID and signing key.
+Use a larger code if 151 or higher has already been distributed. Compatible updates also require the application ID and signing key. Rebuild and install the new APK; changing a GitHub tag or the yt-dlp engine version does not change the installed app's version label. The earlier separate 1.0.91 diagnostics/clean-session ZIPs did not update these fields themselves.
 
 Inside `<application>` in `app/src/main/AndroidManifest.xml`, use the generated launcher resources:
 
@@ -225,15 +254,56 @@ Use the final release source and the exact signed APK intended for distribution.
 
 Verify the APK includes `lib/arm64-v8a/libmedia_arm64.so` when distributing the native overlay and the C++ runtimes required by the existing recorder packaging for supported ABIs. Build from the same source revision that will be tagged.
 
+Additional 1.0.88–1.0.92 cases:
+
+- Subtitle normal/Original presets, custom language editing, missing -orig track and automatic-subtitle toggle.
+- Current and legacy AniWaves routes; h123 current server list and explicit-server fallback; provider timing and unavailable/mismatched player behavior. A visible server is not a passing download result.
+- Generic modern-page diagnostic evidence without false dedicated-handler recognition.
+- MP4 headers without media, transfer versus finalization failures, retained-source preservation and playable local recovery.
+- Normal versus clean Main Browser Assist for both download and recording; fresh cookies created within the clean profile; related queue task policy; normal-session preservation and supported/unsupported WebView profiles.
+- Monitoring clean-rule persistence/edit/check/inspection/job handoff, and normal authenticated rules continuing to work with clean mode off.
+- Google cookie-error status/logging on Main and monitoring; sanitized HTTP/DNS/TLS/timeout reporting. Record what was observed without asserting an unconfirmed IP/session cause.
+
+## Review, commit and push the update
+
+Run commands from the repository root. First review working changes and confirm the ZIP was applied at the correct directory:
+
+```bat
+git status
+git --no-pager diff --stat
+git add -- CHANGELOG.md docs/USER_GUIDE.md docs/BUILDING.md THIRD_PARTY_NOTICES.md
+```
+
+The add command above stages documentation only. For a complete app update, review and stage the intended app source/tests/configuration as well. If all remaining working changes are intended and exclusions are correct, git add . can stage them together. Do not commit cookies, keystores, private logs, build output or Python caches.
+
+```bat
+git diff --cached --check
+git --no-pager diff --cached --name-only
+git --no-pager diff --cached --stat
+git commit -m "Document 1.0.92 update"
+git pull --no-rebase
+git push
+```
+
+Use a commit message matching the actual staged scope; for source plus docs, describe the full app update. Stop if the whitespace check or pull reports errors. Fix trailing whitespace in the working file and stage it again. If pull reports conflicts, resolve and inspect them before finishing the merge and pushing. Do not force-push merely to bypass a rejected push.
+
+If Git opens its pager and shows (END), press **Q**. If a merge-message editor opens, keep or edit the intended message, save and close it to complete the merge. LF-to-CRLF warnings are line-ending notices and are distinct from a failing trailing-whitespace check.
+
+If GitHub has work you do not yet have, pulling incorporates it; review what was merged. Keep the canonical documentation filenames and inspect accidental duplicates instead of creating a second changelog/guide. Source commits and pushes do not create a GitHub release or upload its APK.
+
 ### Publish the verified build
 
 Use a new version/tag for a new release rather than replacing source history under an unrelated existing tag. Attach the verified signed APK under release Assets, make the documented filename match, and retain the source/notices belonging to that exact revision. GitHub's automatically generated source archives are not APK installers. Publishing is a separate maintainer step; preparing these documents does not upload an APK or create a release.
+
+For this update, use the intended 1.0.92 release/tag (for example V1.0.92) and an APK whose inspected versionName is 1.0.92. The Gradle versionCode must increase independently. Confirm the release contains all merged 1.0.88–1.0.92 work and matching documentation; do not retag 1.0.87 as though it were the new build.
 
 ## Repository contents and exclusions
 
 Include source, resources, Gradle wrapper/configuration, native source, native rebuild tools, and the required bundled native library. Exclude generated build output, `.gradle/`, `local.properties`, signing secrets, cookies, account/API credentials, personal recordings, and private logs.
 
 Do not blanket-ignore all `.so` files: the custom prebuilt native library is part of this project. Keep APK downloads in release assets rather than committing them to the source tree.
+
+Also exclude __pycache__/ and *.pyc generated by fixture runs, and app/release/ output if that is your generated release folder. Ignoring a path does not untrack files already committed; review tracked/staged files before removing anything from Git. Keep release APKs as release assets. Verify exclusions with git check-ignore and the staged file list rather than treating .gitignore as proof that nothing private is staged.
 
 ## Dependency/license review
 

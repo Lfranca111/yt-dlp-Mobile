@@ -85,7 +85,7 @@ internal class DownloadEngine(owner: MediaTaskService, taskId: String) : MediaTa
         val userAgent = intent.getStringExtra(EXTRA_USER_AGENT).orEmpty()
         var capturedHeaders = parseCapturedHeaders(intent.getStringExtra(EXTRA_HEADERS_JSON).orEmpty())
         val browserCaptured = intent.getBooleanExtra(EXTRA_BROWSER_CAPTURED, false)
-        val cookieFile = intent.getStringExtra(EXTRA_COOKIE_FILE).orEmpty()
+        val cookieFile = if(intent.getBooleanExtra(CleanWebsiteSession.EXTRA,false)) "" else intent.getStringExtra(EXTRA_COOKIE_FILE).orEmpty()
         val downloadInfo = intent.getStringExtra(EXTRA_DOWNLOAD_INFO_JSON).orEmpty()
         val outputTemplate=intent.getStringExtra("normal_output_template").orEmpty()
 
@@ -99,6 +99,8 @@ internal class DownloadEngine(owner: MediaTaskService, taskId: String) : MediaTa
         watchNetwork()
 
         executor.execute {
+            val previousClean=CleanWebsiteSession.enter(intent.getBooleanExtra(CleanWebsiteSession.EXTRA,false))
+            if(CleanWebsiteSession.enabled()) appendLog("Clean website session: imported and shared browser cookies excluded; fresh captured cookies may be used.")
             val sessionDir = TransferQueue.workDirectory(this,transferId,"download")
             var completed=false
             var dedicated: WebsiteHandlerBridge.Prepared?=null
@@ -406,7 +408,7 @@ internal class DownloadEngine(owner: MediaTaskService, taskId: String) : MediaTa
                     failure.contains("no impersonate target", true) ->
                         "This site requires browser protection. Use Browser-assisted download."
                     failure.contains("confirm you’re not a bot", true) || failure.contains("confirm you're not a bot", true) ->
-                        "YouTube does not trust this network/IP. Import cookies.txt from your own session or change networks, then retry."
+                        "YouTube requested bot verification. The cause is unconfirmed (session, cookies, extractor or network). Try Clean Browser Assist if Chrome works; do not assume an IP block."
                     failure.contains("Usage: yt-dlp", true) || failure.contains("optparse", true) ->
                         "Invalid Extra arguments. Correct or clear them, then retry."
                     rateRecovery.encountered && DownloadFailurePolicy.unsupported(failure) ->
@@ -448,6 +450,7 @@ internal class DownloadEngine(owner: MediaTaskService, taskId: String) : MediaTa
                 finish(message, taskState.progress, (if(rateLimitHandoff) "$finalLog\n${taskState.log.lineSequence().last()}" else finalLog).takeLast(MAX_LOG_CHARS),
                     if(rateLimitHandoff) PlaybackChoice.apply(this,url) else originalUrl.takeIf { browserFallback },rateLimitHandoff)
             } finally {
+                CleanWebsiteSession.restore(previousClean)
                 dedicated?.close()
                 processId = null
                 stopWatchingNetwork()
@@ -548,6 +551,7 @@ internal class DownloadEngine(owner: MediaTaskService, taskId: String) : MediaTa
             .addOption("--abort-on-unavailable-fragments")
             .addOption("-o", File(sessionDir, if(outputTemplate.isNotBlank() && !browserCaptured && !outputTemplate.contains('/') && !outputTemplate.contains('\\')) outputTemplate else if (playlist) "%(playlist_index)03d - %(title).120B.%(ext)s" else "%(title).120B.%(ext)s").absolutePath)
 
+        if(CleanWebsiteSession.enabled()) request.addOption("--ignore-config").addOption("--no-cache-dir")
         if (infoFile != null) request.addOption("--load-info-json", infoFile.absolutePath)
 
         request.addOption("--concurrent-fragments", if(speedBoost) MAX_CONCURRENT_FRAGMENTS else 1)
@@ -609,6 +613,9 @@ internal class DownloadEngine(owner: MediaTaskService, taskId: String) : MediaTa
         val files = sessionDir.walkTopDown()
             .filter { it.isFile && !DownloadSessionFiles.privateFile(it) && !PartialDownloadCache.privateFile(it) && !it.name.contains(Regex("-Frag\\d+")) && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && (!subtitlesOnly || it.extension.lowercase() in setOf("vtt","srt","ass","ssa","ttml","srv1","srv2","srv3","json3","lrc")) }
             .toList()
+        check(files.none(CompletedMediaValidator::isEmptyIsoMedia)) {
+            "Incomplete media: an MP4 contains only metadata and no media payload. Nothing was exported; the download workspace was retained."
+        }
         return files.map { exportToDownloads(it,partial) }
     }
 

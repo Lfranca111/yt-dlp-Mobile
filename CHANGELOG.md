@@ -1,8 +1,59 @@
 # Changelog
 
-## 1.0.87 — Release target
+## 1.0.92 — Update since 1.0.91
 
-Changes from **1.0.75 through 1.0.87**, consolidated for the update from **1.0.74**. The reviewed 1.0.87 source declares version code **146**. Earlier entries and their original validation records remain below.
+This release follows 1.0.87 through the 1.0.88–1.0.91 development updates described below. The supplied 1.0.92 source patch sets **versionName 1.0.92** and **versionCode 151**; source packaging does not itself establish a published or tested APK.
+
+### Current website recognition and server discovery
+
+- Removed the mandatory moviesapi.to address from h123-family recognition. Compatible detail-page evidence can instead establish a literal paired movie/TV provider map associated with the controls, or canonical-matching scoped rendered player/server controls. Other content-ID, challenge and ambiguity checks remain.
+- Expanded literal provider-map parsing beyond a fixed provider-host list and six numbered servers. Eligible current HTTPS domains and embed path prefixes are read from the page; bounded positive identifiers up to 999 are supported. Paired paths must share a consistent origin/prefix. Invalid/local literal destinations and conflicting definitions are rejected.
+- Removed the single-site-domain restriction from compatible rendered-server recovery. A selected frame can use a new provider domain or query options, but must match the requested movie or TV/season/episode. No temporary captured token/media URL is shipped.
+- Added lazy rendered-catalog recovery for Automatic when a static map is absent. Missing explicit mappings can use the selected website control; explicit choices are not silently replaced. The existing native resolution remains first for its legacy provider.
+- Expanded same-origin script inspection to script and module-preload references, up to 12 resources, with bounded request/time/cancellation policies. This avoids requiring a fixed script filename.
+- Allowed verified dynamically configured provider seeds to use the existing background player without the old per-host/per-number acceptance gate. Non-legacy dynamic providers receive up to 45 seconds of preparation, subject to the existing overall deadline. Popup blocking and origin/media/duration validation remain.
+- Added MPD URL/DASH MIME discovery hints and sanitized page-readiness/video/frame-count diagnostics. Nested cross-origin or interactive players can still require visible Browser Assist.
+
+### Preservation, evidence and limitations
+
+- The original AniWaves, WCOStream and h123 native resolver method bodies were compared with the reviewed base and are unchanged. The shared preparation changes do not add new monitoring discovery capabilities or redesign recording, queue/history, Save post, collections, page ordering or PDFs.
+- Shared callers, including monitored downloads already using these preparation helpers, can use the changes; unattended monitoring and every provider still need their own testing.
+- Twenty-one focused JUnit tests passed using compiled production helper sources in a desktop harness with facades for unrelated Android/rendering/logging/native dependencies. They cover the supplied public configuration, future names/path prefixes/numbers, explicit/Automatic behavior, wrong-content rejection, cancellation, module preload and existing regression cases. Injected JavaScript syntax passed for all eight boolean variants.
+- The supplied browser captures contained page/configuration evidence but no verified playback manifest/video transfer. No full 1.0.92 Android build, emulator session, real-provider completed download or exact signed-APK/device playback result is claimed.
+- Compatible configuration and selected-player/content-path formats remain necessary. Completely redesigned APIs, ID encoding, controls, nested players or protected media can still require an update. This is resilience to specified changes, not guaranteed support for all future websites.
+
+## 1.0.91 — Update since 1.0.87
+
+This entry groups development updates 1.0.88–1.0.90 and the later Browser Assist diagnostics and revised clean-session changes under 1.0.91. Those later ZIPs did not themselves update Gradle release metadata; 1.0.92 source metadata is documented above.
+
+### Website compatibility and recovery
+
+- Added subtitle language presets, including Original variants such as en-orig, while retaining the editable yt-dlp language expression.
+- Added compatibility for newer AniWaves watch routes and current episode/audio/server controls alongside the existing methods. Newer layouts can use bounded rendered-page playback preparation.
+- Expanded h123 website server-configuration parsing and added discovery from current page controls. When a supported explicit server is not in the static map, a rendered-page fallback can verify its selected player without substituting another server.
+- Added observed h123 Server 1 (vidy.st) and Server 6 (viduki.net) player routes. These providers can receive a longer bounded preparation window. Recognition alone does not establish successful media transfer.
+- Added general page-structure evidence and more specific preparation failure categories, including parser, DNS, access, configuration, unavailable server, media access and local finalization. Generic application markup alone does not establish a dedicated handler.
+- Added checks against MP4 files containing only headers/metadata, plus local recovery/finalization inspection and retained-file diagnostics. A finalization failure is reported separately from failure to obtain media; retained bytes are not automatically reported as a complete saved video.
+
+### Clean Browser Assist and monitoring
+
+- Added detection and sanitized diagnostics for Google's cookie-error page in Main and monitoring Browser Assist.
+- Added an optional clean-browser checkbox below Main's Browser-assisted download and Browser-assisted stream recording buttons. It applies to both assisted operations.
+- Clean browsing creates a separate fresh WebView profile, avoids the existing shared website session and uses no-cache mode. Related tasks exclude imported cookies for that operation and carry the clean-session choice through the handoff. The normal saved profile is preserved.
+- Added an Add/Edit monitoring-rule option to exclude saved cookies and website data. Clean checks carry that policy through related download/recording work and clean browser inspection.
+- Added isolated-profile cleanup diagnostics and an explicit unsupported-WebView message. An unavailable isolated profile does not silently fall back to the shared session.
+- Added clearer HTTP and WebView network messages. HTTP 403, a DNS error or successful loading in Chrome does not by itself establish the underlying cause.
+
+### Testing and known limits
+
+- Existing manual phone-test reports remain valid for the workflows and versions actually tested. They are separate from automated fixtures, host checks, emulator checks and verification of the final signed APK.
+- The user reported that clearing app cache/data restored the affected embedded-browser workflow. This is an observed workaround, not confirmation of the exact stored-data cause or a guarantee for all websites.
+- Record build, unit, lint, emulator, per-server playback and final signed-device results for their exact revision. Do not describe requested tests or the presence of test files as passing results.
+- These changes do not establish separate imported-cookie files for each website or a separate one-off Check without cookies button. They are not included in the confirmed implementation described here.
+
+## 1.0.87 — Previous release
+
+Changes from **1.0.75 through 1.0.87**, consolidated for the update from **1.0.74**. The reviewed 1.0.87 source declares version code **146**. This entry and its validation statements describe that historical revision; see 1.0.91 above for the current update.
 
 ### Saving posts and reviewing text
 
